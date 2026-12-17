@@ -1,31 +1,29 @@
-import os
-from pathlib import Path
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import create_async_engine, AsyncSession, async_sessionmaker
 from sqlalchemy.orm import declarative_base
 
-BACKEND_DIR = Path(__file__).resolve().parent.parent
+from backend.core.config import get_settings
 
 
-def _resolve_database_url() -> str:
-    raw_url = os.getenv("DATABASE_URL", "").strip()
-    if not raw_url:
-        return f"sqlite+aiosqlite:///{(BACKEND_DIR / 'jobscout.db').as_posix()}"
+def _build_engine():
+    settings = get_settings()
+    url = settings.async_database_url
+    if settings.is_sqlite:
+        return create_async_engine(url, echo=False, future=True)
 
-    # Anchor relative SQLite paths to backend/ so root vs backend/ execution shares one persistent DB
-    if raw_url.startswith("sqlite+aiosqlite:///./") or raw_url == "sqlite+aiosqlite:///jobscout.db":
-        filename = raw_url.split("sqlite+aiosqlite:///")[-1].lstrip("./")
-        return f"sqlite+aiosqlite:///{(BACKEND_DIR / filename).as_posix()}"
-    return raw_url
+    return create_async_engine(
+        url,
+        echo=False,
+        future=True,
+        pool_pre_ping=True,
+        pool_recycle=settings.DB_POOL_RECYCLE,
+        pool_size=settings.DB_POOL_SIZE,
+        max_overflow=settings.DB_MAX_OVERFLOW,
+        pool_use_lifo=True,
+    )
 
 
-DATABASE_URL = _resolve_database_url()
-
-engine = create_async_engine(
-    DATABASE_URL,
-    echo=False,
-    future=True,
-)
+engine = _build_engine()
 
 async_session = async_sessionmaker(
     engine,
@@ -44,10 +42,20 @@ async def get_db():
             await session.close()
 
 
+async def check_database_ready() -> bool:
+    try:
+        async with engine.connect() as conn:
+            await conn.execute(text("SELECT 1"))
+        return True
+    except Exception:
+        return False
+
+
 async def _migrate_sqlite_columns(conn):
     """Safely add newly introduced columns to pre-existing SQLite tables."""
     migrations = {
         "search_requests": [
+            ("user_id", "VARCHAR(64)"),
             ("sector", "VARCHAR(64)"),
             ("portals_queried", "JSON"),
             ("new_jobs_count", "INTEGER DEFAULT 0"),
@@ -64,6 +72,15 @@ async def _migrate_sqlite_columns(conn):
             ("seen_count", "INTEGER DEFAULT 1"),
             ("is_active", "BOOLEAN DEFAULT 1"),
         ],
+        "saved_jobs": [
+            ("user_id", "VARCHAR(64)"),
+        ],
+        "alert_rules": [
+            ("user_id", "VARCHAR(64)"),
+        ],
+        "job_alerts": [
+            ("user_id", "VARCHAR(64)"),
+        ],
     }
 
     for table_name, columns in migrations.items():
@@ -77,10 +94,10 @@ async def _migrate_sqlite_columns(conn):
 
 
 async def init_db():
-    # Ensure all model classes are registered on Base.metadata before create_all
     import backend.database.models  # noqa: F401
 
+    settings = get_settings()
     async with engine.begin() as conn:
         await conn.run_sync(Base.metadata.create_all)
-        if DATABASE_URL.startswith("sqlite"):
+        if settings.is_sqlite:
             await _migrate_sqlite_columns(conn)

@@ -1,12 +1,24 @@
 from datetime import datetime
-from sqlalchemy import Column, String, Integer, Float, Boolean, DateTime, Text, JSON
+from sqlalchemy import Column, String, Integer, Float, Boolean, DateTime, Text, JSON, UniqueConstraint
 from backend.database.database import Base
+
+
+class UserModel(Base):
+    __tablename__ = "users"
+
+    id = Column(String(64), primary_key=True, index=True)
+    email = Column(String(256), unique=True, index=True, nullable=False)
+    name = Column(String(128), nullable=False)
+    hashed_password = Column(String(256), nullable=False)
+    is_active = Column(Boolean, default=True)
+    created_at = Column(DateTime, default=datetime.utcnow)
 
 
 class SearchRequestModel(Base):
     __tablename__ = "search_requests"
 
     search_id = Column(String(64), primary_key=True, index=True)
+    user_id = Column(String(64), index=True, nullable=True)
     status = Column(String(32), default="pending")
     preferences = Column(JSON)
     created_at = Column(DateTime, default=datetime.utcnow)
@@ -71,9 +83,11 @@ class JobModel(Base):
 
 class SavedJobModel(Base):
     __tablename__ = "saved_jobs"
+    __table_args__ = (UniqueConstraint("user_id", "job_id", name="uq_saved_user_job"),)
 
     id = Column(String(64), primary_key=True, index=True)
-    job_id = Column(String(64), unique=True, index=True, nullable=False)
+    user_id = Column(String(64), index=True, nullable=True)
+    job_id = Column(String(64), index=True, nullable=False)
     status = Column(String(32), default="saved")  # saved | applied | interviewing | offer | rejected
     notes = Column(Text, default="")
     created_at = Column(DateTime, default=datetime.utcnow)
@@ -83,11 +97,11 @@ class SavedJobModel(Base):
 class ResearchCacheModel(Base):
     __tablename__ = "research_cache"
 
-    cache_key = Column(String(256), primary_key=True, index=True)  # hash(company + role + field)
+    cache_key = Column(String(256), primary_key=True, index=True)
     company = Column(String(128))
     role = Column(String(128))
     field = Column(String(64))
-    evidence = Column(JSON)  # ResearchEvidence dict
+    evidence = Column(JSON)
     created_at = Column(DateTime, default=datetime.utcnow)
 
 
@@ -105,6 +119,7 @@ class AlertRuleModel(Base):
     __tablename__ = "alert_rules"
 
     id = Column(String(64), primary_key=True, index=True)
+    user_id = Column(String(64), index=True, nullable=True)
     name = Column(String(128), nullable=False)
     sector = Column(String(64), default="All Sectors")
     target_roles = Column(JSON, default=list)
@@ -123,6 +138,7 @@ class JobAlertModel(Base):
     __tablename__ = "job_alerts"
 
     id = Column(String(64), primary_key=True, index=True)
+    user_id = Column(String(64), index=True, nullable=True)
     rule_id = Column(String(64), index=True, nullable=False)
     rule_name = Column(String(128), nullable=False)
     job_id = Column(String(64), index=True, nullable=False)
@@ -152,3 +168,21 @@ class SyncLogModel(Base):
     error = Column(Text, nullable=True)
     started_at = Column(DateTime, default=datetime.utcnow)
     finished_at = Column(DateTime, nullable=True)
+
+
+class TaskQueueModel(Base):
+    __tablename__ = "task_queue"
+
+    id = Column(String(64), primary_key=True, index=True)
+    task_type = Column(String(32), index=True, nullable=False)  # search | portal_sync
+    payload = Column(JSON, default=dict)
+    idempotency_key = Column(String(128), index=True, nullable=True)
+    status = Column(String(32), index=True, default="queued")  # queued | running | completed | failed
+    worker_id = Column(String(64), nullable=True)
+    attempts = Column(Integer, default=0)
+    max_attempts = Column(Integer, default=3)
+    heartbeat_at = Column(DateTime, nullable=True)
+    created_at = Column(DateTime, default=datetime.utcnow)
+    started_at = Column(DateTime, nullable=True)
+    finished_at = Column(DateTime, nullable=True)
+    error = Column(Text, nullable=True)
