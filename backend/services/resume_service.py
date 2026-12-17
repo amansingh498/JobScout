@@ -1,6 +1,32 @@
 import io
 import re
-from typing import List, Dict, Any, Optional
+from typing import List, Dict, Any
+
+SKILL_DISPLAY_MAP = {
+    "aws": "AWS",
+    "gcp": "GCP",
+    "sql": "SQL",
+    "html": "HTML",
+    "css": "CSS",
+    "nlp": "NLP",
+    "llm": "LLM",
+    "ci/cd": "CI/CD",
+    "react": "React",
+    "next.js": "Next.js",
+    "node.js": "Node.js",
+    "vue": "Vue.js",
+    "typescript": "TypeScript",
+    "javascript": "JavaScript",
+    "python": "Python",
+    "pytorch": "PyTorch",
+    "tensorflow": "TensorFlow",
+    "docker": "Docker",
+    "kubernetes": "Kubernetes",
+    "fastapi": "FastAPI",
+    "postgresql": "PostgreSQL",
+    "mongodb": "MongoDB",
+    "tailwind css": "Tailwind CSS",
+}
 
 COMMON_TECH_SKILLS = [
     "python", "javascript", "typescript", "react", "next.js", "vue", "angular", "node.js",
@@ -44,35 +70,7 @@ def extract_skills_from_text(text: str) -> List[str]:
         if re.search(pattern, lower_text):
             found_skills.add(skill.title() if len(skill) > 3 and not skill.isupper() else skill.upper() if len(skill) <= 3 else skill)
 
-    # Format properly for known acronyms / libraries
-    formatted = []
-    for s in sorted(list(found_skills)):
-        s_low = s.lower()
-        if s_low == "aws": formatted.append("AWS")
-        elif s_low == "gcp": formatted.append("GCP")
-        elif s_low == "sql": formatted.append("SQL")
-        elif s_low == "html": formatted.append("HTML")
-        elif s_low == "css": formatted.append("CSS")
-        elif s_low == "nlp": formatted.append("NLP")
-        elif s_low == "llm": formatted.append("LLM")
-        elif s_low == "ci/cd": formatted.append("CI/CD")
-        elif s_low == "react": formatted.append("React")
-        elif s_low == "next.js": formatted.append("Next.js")
-        elif s_low == "node.js": formatted.append("Node.js")
-        elif s_low == "vue": formatted.append("Vue.js")
-        elif s_low == "typescript": formatted.append("TypeScript")
-        elif s_low == "javascript": formatted.append("JavaScript")
-        elif s_low == "python": formatted.append("Python")
-        elif s_low == "pytorch": formatted.append("PyTorch")
-        elif s_low == "tensorflow": formatted.append("TensorFlow")
-        elif s_low == "docker": formatted.append("Docker")
-        elif s_low == "kubernetes": formatted.append("Kubernetes")
-        elif s_low == "fastapi": formatted.append("FastAPI")
-        elif s_low == "postgresql": formatted.append("PostgreSQL")
-        elif s_low == "mongodb": formatted.append("MongoDB")
-        elif s_low == "tailwind css": formatted.append("Tailwind CSS")
-        else: formatted.append(s.title())
-
+    formatted = [SKILL_DISPLAY_MAP.get(s.lower(), s.title()) for s in sorted(found_skills)]
     return formatted
 
 def suggest_roles_from_skills(skills: List[str]) -> List[str]:
@@ -83,7 +81,7 @@ def suggest_roles_from_skills(skills: List[str]) -> List[str]:
     if any(s in skills_lower for s in ["pytorch", "tensorflow", "deep learning", "machine learning", "nlp", "llm", "transformers"]):
         suggested.append("AI / Machine Learning Engineer")
         suggested.append("AI Research Intern")
-    
+
     if any(s in skills_lower for s in ["react", "next.js", "vue", "javascript", "typescript", "html", "css"]):
         if any(s in skills_lower for s in ["node.js", "express", "fastapi", "django", "postgresql", "mongodb", "sql"]):
             suggested.append("Full Stack Developer")
@@ -105,7 +103,7 @@ def suggest_roles_from_skills(skills: List[str]) -> List[str]:
 def parse_resume_bytes(file_bytes: bytes, filename: str) -> Dict[str, Any]:
     """Parses resume file bytes and extracts text, skills, and suggested roles."""
     ext = filename.lower().split('.')[-1] if '.' in filename else ''
-    
+
     if ext == 'pdf':
         text = extract_text_from_pdf(file_bytes)
     else:

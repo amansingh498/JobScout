@@ -1,17 +1,14 @@
-import asyncio
 import hashlib
-import json
-import os
 from datetime import datetime
 from typing import Dict, Any, Optional
 from sqlalchemy import select
-from google import genai
-from google.genai import types
 
+from backend.core.config import get_settings
 from backend.database.database import async_session
 from backend.database.models import CompanyIntelModel
 from backend.schemas.job import Job, InterviewBlueprint, InterviewRound, ApplicationPitch
 from backend.schemas.preferences import UserPreferences
+from backend.services.llm_client import llm_client
 
 
 INTERVIEW_DATABASE: Dict[str, Dict[str, Any]] = {
@@ -140,19 +137,6 @@ SECTOR_BLUEPRINT_TEMPLATES: Dict[str, Dict[str, Any]] = {
 
 
 class ActionCenterService:
-    _gemini_client = None
-
-    @classmethod
-    def _get_client(cls):
-        if cls._gemini_client is None:
-            key = os.getenv("GEMINI_API_KEY", "").strip()
-            if key and "your_" not in key:
-                try:
-                    cls._gemini_client = genai.Client(api_key=key)
-                except Exception:
-                    cls._gemini_client = None
-        return cls._gemini_client
-
     @staticmethod
     def _intel_cache_key(company: str, sector: str, role: str) -> str:
         role_bucket = " ".join(role.lower().split()[:3])
@@ -186,11 +170,9 @@ class ActionCenterService:
                     )
                     break
 
-        # 3. Use Gemini to synthesize role + company + JD specific blueprint dynamically
-        client = cls._get_client()
-        if blueprint is None and client and len(job.description or "") > 20:
-            try:
-                prompt = f"""Generate a realistic, specific interview preparation blueprint for this role.
+        # 3. Use configurable GEMINI_BLUEPRINT_MODEL to synthesize tailored blueprint dynamically
+        if blueprint is None and llm_client.is_available() and len(job.description or "") > 20:
+            prompt = f"""Generate a realistic, specific interview preparation blueprint for this role.
 Company: {job.company}
 Role: {job.title}
 Sector: {job.sector}
@@ -207,38 +189,34 @@ Return valid JSON only:
   ],
   "top_technical_questions": ["question 1", "question 2", "question 3"]
 }}"""
-                resp = await asyncio.to_thread(
-                    client.models.generate_content,
-                    model="gemini-2.5-flash",
-                    contents=prompt,
-                    config=types.GenerateContentConfig(response_mime_type="application/json"),
-                )
-                data = json.loads(resp.text)
-                rounds = [InterviewRound(**r) for r in (data.get("rounds") or [])[:3]]
-                questions = [str(q) for q in (data.get("top_technical_questions") or [])[:3]]
-                focus = str(data.get("hiring_manager_focus") or "")
-                if rounds and questions:
-                    blueprint = InterviewBlueprint(
-                        rounds=rounds,
-                        top_technical_questions=questions,
-                        hiring_manager_focus=focus,
-                    )
-                    try:
-                        async with async_session() as session:
-                            session.add(
-                                CompanyIntelModel(
-                                    cache_key=cache_key,
-                                    company=job.company[:128],
-                                    sector=job.sector[:64],
-                                    interview_blueprint=blueprint.model_dump(),
-                                    created_at=datetime.utcnow(),
+            data = await llm_client.generate_json(prompt, model_override=get_settings().GEMINI_BLUEPRINT_MODEL)
+            if isinstance(data, dict):
+                try:
+                    rounds = [InterviewRound(**r) for r in (data.get("rounds") or [])[:3]]
+                    questions = [str(q) for q in (data.get("top_technical_questions") or [])[:3]]
+                    focus = str(data.get("hiring_manager_focus") or "")
+                    if rounds and questions:
+                        blueprint = InterviewBlueprint(
+                            rounds=rounds,
+                            top_technical_questions=questions,
+                            hiring_manager_focus=focus,
+                        )
+                        try:
+                            async with async_session() as session:
+                                session.add(
+                                    CompanyIntelModel(
+                                        cache_key=cache_key,
+                                        company=job.company[:128],
+                                        sector=job.sector[:64],
+                                        interview_blueprint=blueprint.model_dump(),
+                                        created_at=datetime.utcnow(),
+                                    )
                                 )
-                            )
-                            await session.commit()
-                    except Exception:
-                        pass
-            except Exception as exc:
-                print(f"[ActionCenterService] Gemini blueprint fallback for {job.company}: {exc}")
+                                await session.commit()
+                        except Exception:
+                            pass
+                except Exception:
+                    pass
 
         # 4. Sector-aware deterministic fallback
         if blueprint is None:

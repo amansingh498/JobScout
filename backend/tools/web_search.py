@@ -1,16 +1,17 @@
-import os
-import httpx
 from typing import List, Dict, Any, Optional
+import httpx
+from backend.core.config import get_settings
 
 
 class WebSearchTool:
     def __init__(self):
-        self.tavily_key = os.getenv("TAVILY_API_KEY") or self._infer_key("tavily")
-        self.serpapi_key = os.getenv("SERPAPI_API_KEY") or self._infer_key("serpapi")
-        self.generic_key = os.getenv("SEARCH_API_KEY")
+        settings = get_settings()
+        self.tavily_key = settings.TAVILY_API_KEY or self._infer_key("tavily", settings.SEARCH_API_KEY)
+        self.serpapi_key = settings.SERPAPI_API_KEY or self._infer_key("serpapi", settings.SEARCH_API_KEY)
+        self.generic_key = settings.SEARCH_API_KEY
 
-    def _infer_key(self, provider: str) -> Optional[str]:
-        generic = os.getenv("SEARCH_API_KEY", "").strip()
+    def _infer_key(self, provider: str, generic_raw: Optional[str]) -> Optional[str]:
+        generic = (generic_raw or "").strip()
         if not generic or "your_" in generic:
             return None
         if provider == "tavily" and generic.startswith("tvly-"):
@@ -27,7 +28,9 @@ class WebSearchTool:
 
     async def search(self, query: str, num_results: int = 5, allow_simulated: bool = True) -> List[Dict[str, Any]]:
         """Perform search using Tavily / SerpAPI, falling back to simulated snippets only when allowed."""
-        tavily_candidate = self.tavily_key or (self.generic_key if self.generic_key and "your_" not in self.generic_key else None)
+        tavily_candidate = self.tavily_key or (
+            self.generic_key if self.generic_key and "your_" not in self.generic_key else None
+        )
         if tavily_candidate:
             try:
                 async with httpx.AsyncClient(timeout=8.0) as client:
@@ -57,7 +60,9 @@ class WebSearchTool:
             except Exception as exc:
                 print(f"[WebSearchTool] Tavily search error: {exc}")
 
-        serpapi_candidate = self.serpapi_key or (self.generic_key if self.generic_key and "your_" not in self.generic_key else None)
+        serpapi_candidate = self.serpapi_key or (
+            self.generic_key if self.generic_key and "your_" not in self.generic_key else None
+        )
         if serpapi_candidate:
             try:
                 async with httpx.AsyncClient(timeout=8.0) as client:
@@ -98,7 +103,7 @@ class WebSearchTool:
             return "careers_page"
         if any(k in u for k in ["levels.fyi", "glassdoor", "ambitionbox", "payscale"]):
             return "employee_report"
-        if any(k in u for k in ["linkedin.com", "indeed.", "naukri.", "internshala.", "wellfound.", "remotive.", "jobicy.", "themuse."]):
+        if any(k in u for k in ["linkedin.com", "indeed.", "naukri.", "internshala.", "wellfound.", "remotive.", "jobicy."]):
             return "job_board"
         if any(k in u for k in ["reddit.com", "quora.com", "teamblind.com", "news.ycombinator.com"]):
             return "forum"

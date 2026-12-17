@@ -1,18 +1,14 @@
-import asyncio
 import hashlib
-import json
-import os
 import re
 from datetime import datetime, timedelta
 from typing import List, Optional
 from sqlalchemy import select
-from google import genai
-from google.genai import types
 
 from backend.database.database import async_session
 from backend.database.models import ResearchCacheModel
 from backend.schemas.job import Job
 from backend.schemas.research import ResearchEvidence, get_confidence_for_source, get_confidence_tier
+from backend.services.llm_client import llm_client
 from backend.tools.web_search import WebSearchTool
 from backend.tools.web_reader import WebReaderTool
 
@@ -23,13 +19,6 @@ class ResearchService:
     def __init__(self):
         self.search_tool = WebSearchTool()
         self.reader_tool = WebReaderTool()
-        self.api_key = os.getenv("GEMINI_API_KEY")
-        self.client = None
-        if self.api_key and "your_" not in self.api_key:
-            try:
-                self.client = genai.Client(api_key=self.api_key)
-            except Exception as e:
-                print(f"Gemini client in ResearchService failed: {e}")
 
     async def research_missing_fields(self, job: Job) -> List[ResearchEvidence]:
         """Research all missing critical fields for a given job using DB cache + web search."""
@@ -61,7 +50,9 @@ class ResearchService:
             print(f"[ResearchService] Cache read warning: {exc}")
         return None
 
-    async def _save_cached_evidence(self, cache_key: str, company: str, role: str, field: str, evidence: ResearchEvidence):
+    async def _save_cached_evidence(
+        self, cache_key: str, company: str, role: str, field: str, evidence: ResearchEvidence
+    ):
         try:
             async with async_session() as session:
                 stmt = select(ResearchCacheModel).where(ResearchCacheModel.cache_key == cache_key)
@@ -93,7 +84,6 @@ class ResearchService:
         if cached:
             return cached
 
-        # 1. Try reading the official job posting URL directly if location/work_mode/salary might be there
         if source_url and source_url.startswith("http"):
             page_text = await self.reader_tool.read_page(source_url)
             if page_text:
@@ -113,7 +103,6 @@ class ResearchService:
                     await self._save_cached_evidence(cache_key, company, role, field, evidence)
                     return evidence
 
-        # 2. Search web for external verification (Glassdoor / Levels.fyi / Careers / AmbitionBox)
         field_hint = {
             "stipend": "monthly stipend compensation",
             "salary": "annual salary compensation package",
@@ -185,24 +174,15 @@ class ResearchService:
                 if loc.lower() in text.lower():
                     return loc
 
-        if self.client and len(text) > 25:
-            try:
-                prompt = f"""Extract the exact '{field}' value for {company} - {role} from the text below.
+        if llm_client.is_available() and len(text) > 25:
+            prompt = f"""Extract the exact '{field}' value for {company} - {role} from the text below.
 Return JSON: {{"value": "..."}} or {{"value": null}} if not explicitly stated. Never guess.
 Text:
 {text[:1800]}
 """
-                resp = await asyncio.to_thread(
-                    self.client.models.generate_content,
-                    model="gemini-2.5-flash",
-                    contents=prompt,
-                    config=types.GenerateContentConfig(response_mime_type="application/json"),
-                )
-                data = json.loads(resp.text)
-                if data.get("value"):
-                    return str(data["value"])
-            except Exception:
-                pass
+            data = await llm_client.generate_json(prompt)
+            if data and data.get("value"):
+                return str(data["value"])
 
         return None
 

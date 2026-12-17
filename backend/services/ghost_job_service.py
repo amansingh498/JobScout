@@ -35,7 +35,7 @@ class GhostJobAuditorService:
             signals.append({
                 "type": "positive",
                 "label": f"Curated Job Portal ({job.portal_name})",
-                "detail": f"Published via moderated job portal feed with structured employer metadata.",
+                "detail": "Published via moderated job portal feed with structured employer metadata.",
             })
         elif job.portal_id == "offline_fallback":
             score -= 10

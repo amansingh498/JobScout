@@ -1,32 +1,19 @@
-import asyncio
-import json
-import os
 import re
 import uuid
 from typing import Any, Dict, List, Optional
-from google import genai
-from google.genai import types
+
 from backend.schemas.job import Job
 from backend.schemas.sectors import classify_sector
 from backend.services.discovery_service import RawJob
+from backend.services.llm_client import llm_client
 from backend.services.resume_service import extract_skills_from_text
 
 
 class ExtractionService:
-    def __init__(self):
-        self.api_key = os.getenv("GEMINI_API_KEY")
-        self.client = None
-        if self.api_key and "your_" not in self.api_key:
-            try:
-                self.client = genai.Client(api_key=self.api_key)
-            except Exception as e:
-                print(f"Warning: Failed to initialize Gemini Client: {e}")
-
     async def extract_job_data(self, raw_job: RawJob) -> Job:
-        """Extract structured fields from raw JD text while preserving portal-verified metadata."""
-        if self.client and len(raw_job.raw_text or "") > 40:
-            try:
-                prompt = f"""You are a precise job description parser.
+        """Extract structured fields from raw JD text using configurable GEMINI_MODEL with heuristic fallback."""
+        if llm_client.is_available() and len(raw_job.raw_text or "") > 40:
+            prompt = f"""You are a precise job description parser.
 Extract structured JSON from this Job Description. Return ONLY valid JSON.
 
 Fields:
@@ -52,17 +39,9 @@ Portal Employment Type: {raw_job.employment_type or "Unknown"}
 Text:
 {raw_job.raw_text[:2200]}
 """
-                response = await asyncio.to_thread(
-                    self.client.models.generate_content,
-                    model="gemini-2.5-flash",
-                    contents=prompt,
-                    config=types.GenerateContentConfig(response_mime_type="application/json"),
-                )
-                data = json.loads(response.text)
-                if isinstance(data, dict):
-                    return self._create_job_instance(data, raw_job)
-            except Exception as err:
-                print(f"Extraction via Gemini failed, falling back to heuristic parser: {err}")
+            data = await llm_client.generate_json(prompt)
+            if isinstance(data, dict):
+                return self._create_job_instance(data, raw_job)
 
         return self._heuristic_extract(raw_job)
 

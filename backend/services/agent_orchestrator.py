@@ -66,9 +66,17 @@ async def run_job_research_agent(search_id: str, preferences: UserPreferences):
         existing_jobs_map: Dict[str, JobModel] = {}
         saved_status_map: Dict[str, str] = {}
         async with async_session() as session:
+            search_row = (
+                await session.execute(select(SearchRequestModel).where(SearchRequestModel.search_id == search_id))
+            ).scalars().first()
+            owner_user_id = search_row.user_id if search_row else None
+
             job_rows = (await session.execute(select(JobModel))).scalars().all()
             existing_jobs_map = {row.dedup_key: row for row in job_rows}
-            saved_rows = (await session.execute(select(SavedJobModel))).scalars().all()
+            saved_stmt = select(SavedJobModel)
+            if owner_user_id:
+                saved_stmt = saved_stmt.where(SavedJobModel.user_id == owner_user_id)
+            saved_rows = (await session.execute(saved_stmt)).scalars().all()
             saved_status_map = {row.job_id: row.status for row in saved_rows}
 
         # Step 2: Multi-portal discovery

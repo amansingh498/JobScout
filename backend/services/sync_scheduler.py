@@ -88,10 +88,22 @@ class SyncSchedulerService:
         return due
 
     async def trigger_manual_sync(self, rule_id: Optional[str] = None) -> Dict[str, str]:
+        from backend.services.task_queue import enqueue_sync_task
+
         if self.is_syncing:
             return {"status": "already_running", "message": "A portal sync is already in progress."}
 
         sync_id = str(uuid.uuid4())
+        rule_ids = [rule_id] if rule_id else None
+        qres = await enqueue_sync_task(
+            rule_ids=rule_ids,
+            trigger_type="manual",
+            idempotency_key=f"manual-sync:{rule_id or 'all'}",
+            sync_log_id=sync_id,
+        )
+        if not qres.get("enqueued"):
+            return {"status": "already_running", "message": "A portal sync is already queued or running."}
+
         async with async_session() as session:
             session.add(
                 SyncLogModel(
@@ -103,11 +115,7 @@ class SyncSchedulerService:
             )
             await session.commit()
 
-        rule_ids = [rule_id] if rule_id else None
-        self._active_sync_task = asyncio.create_task(
-            self.run_sync(rule_ids=rule_ids, trigger_type="manual", existing_sync_id=sync_id)
-        )
-        return {"status": "running", "sync_id": sync_id, "message": "Background portal sync started."}
+        return {"status": "queued", "sync_id": sync_id, "message": "Background portal sync queued."}
 
     @staticmethod
     def _rule_to_prefs(rule: AlertRuleModel) -> UserPreferences:
@@ -132,8 +140,11 @@ class SyncSchedulerService:
             sync_id = existing_sync_id or str(uuid.uuid4())
             now = datetime.utcnow()
 
-            if not existing_sync_id:
-                async with async_session() as session:
+            async with async_session() as session:
+                existing_log = (
+                    await session.execute(select(SyncLogModel).where(SyncLogModel.id == sync_id))
+                ).scalars().first()
+                if not existing_log:
                     session.add(
                         SyncLogModel(
                             id=sync_id,
@@ -303,6 +314,7 @@ class SyncSchedulerService:
                                 session.add(
                                     JobAlertModel(
                                         id=str(uuid.uuid4()),
+                                        user_id=rule.user_id,
                                         rule_id=rule.id,
                                         rule_name=rule.name,
                                         job_id=job.id,

@@ -1,6 +1,8 @@
 import asyncio
 import html
+import random
 import re
+import time
 import urllib.parse
 import xml.etree.ElementTree as ET
 from abc import ABC, abstractmethod
@@ -11,6 +13,7 @@ import httpx
 from bs4 import BeautifulSoup
 from pydantic import BaseModel, Field
 
+from backend.core.logging import logger
 from backend.schemas.preferences import UserPreferences
 from backend.schemas.job import PortalQueryStatus
 from backend.schemas.sectors import ALL_SECTORS_LABEL, classify_sector, get_sector_metadata
@@ -21,6 +24,64 @@ USER_AGENT = (
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
     "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0.0.0 Safari/537.36"
 )
+
+
+class PortalCircuitBreaker:
+    """Trips after consecutive portal failures so dead boards don't stall searches."""
+
+    def __init__(self, failure_threshold: int = 3, reset_seconds: int = 600):
+        self._failures: Dict[str, int] = {}
+        self._open_until: Dict[str, float] = {}
+        self._threshold = failure_threshold
+        self._reset_seconds = reset_seconds
+
+    def is_open(self, portal_id: str) -> bool:
+        return time.monotonic() < self._open_until.get(portal_id, 0.0)
+
+    def record_success(self, portal_id: str) -> None:
+        self._failures[portal_id] = 0
+        self._open_until.pop(portal_id, None)
+
+    def record_failure(self, portal_id: str) -> None:
+        cnt = self._failures.get(portal_id, 0) + 1
+        self._failures[portal_id] = cnt
+        if cnt >= self._threshold:
+            self._open_until[portal_id] = time.monotonic() + self._reset_seconds
+            logger.warning(f"Portal circuit opened for {portal_id} ({self._reset_seconds}s)")
+
+    def reset_all(self) -> None:
+        self._failures.clear()
+        self._open_until.clear()
+
+
+_PORTAL_CIRCUITS = PortalCircuitBreaker()
+
+
+async def http_get_with_retry(
+    client: httpx.AsyncClient,
+    url: str,
+    params: Optional[Dict[str, Any]] = None,
+    max_retries: int = 2,
+) -> httpx.Response:
+    """GET with exponential backoff + jitter on 429 / 5xx / transient network errors."""
+    last_exc: Optional[Exception] = None
+    for attempt in range(max_retries + 1):
+        try:
+            resp = await client.get(url, params=params)
+            if resp.status_code in (429, 500, 502, 503, 504) and attempt < max_retries:
+                backoff = (0.6 * (2 ** attempt)) + random.uniform(0.05, 0.25)
+                await asyncio.sleep(backoff)
+                continue
+            resp.raise_for_status()
+            return resp
+        except Exception as exc:
+            last_exc = exc
+            if attempt < max_retries:
+                backoff = (0.6 * (2 ** attempt)) + random.uniform(0.05, 0.25)
+                await asyncio.sleep(backoff)
+                continue
+            raise last_exc
+    raise last_exc  # pragma: no cover
 
 
 class RawJob(BaseModel):
@@ -139,8 +200,7 @@ class RemotivePortalAdapter(SearchProvider):
             params["category"] = meta["remotive_slug"]
 
         async with httpx.AsyncClient(timeout=12.0, headers={"User-Agent": USER_AGENT}, follow_redirects=True) as client:
-            resp = await client.get("https://remotive.com/api/remote-jobs", params=params)
-            resp.raise_for_status()
+            resp = await http_get_with_retry(client, "https://remotive.com/api/remote-jobs", params=params)
             data = resp.json()
 
         jobs: List[RawJob] = []
@@ -187,8 +247,7 @@ class JobicyPortalAdapter(SearchProvider):
             params["industry"] = meta["jobicy_slug"]
 
         async with httpx.AsyncClient(timeout=12.0, headers={"User-Agent": USER_AGENT}, follow_redirects=True) as client:
-            resp = await client.get("https://jobicy.com/api/v2/remote-jobs", params=params)
-            resp.raise_for_status()
+            resp = await http_get_with_retry(client, "https://jobicy.com/api/v2/remote-jobs", params=params)
             data = resp.json()
 
         jobs: List[RawJob] = []
@@ -229,8 +288,7 @@ class ArbeitnowPortalAdapter(SearchProvider):
 
     async def fetch_jobs(self, prefs: UserPreferences) -> List[RawJob]:
         async with httpx.AsyncClient(timeout=14.0, headers={"User-Agent": USER_AGENT}, follow_redirects=True) as client:
-            resp = await client.get("https://www.arbeitnow.com/api/job-board-api")
-            resp.raise_for_status()
+            resp = await http_get_with_retry(client, "https://www.arbeitnow.com/api/job-board-api")
             data = resp.json()
 
         jobs: List[RawJob] = []
@@ -267,8 +325,7 @@ class WorkingNomadsPortalAdapter(SearchProvider):
 
     async def fetch_jobs(self, prefs: UserPreferences) -> List[RawJob]:
         async with httpx.AsyncClient(timeout=12.0, headers={"User-Agent": USER_AGENT}, follow_redirects=True) as client:
-            resp = await client.get("https://www.workingnomads.com/api/exposed_jobs/")
-            resp.raise_for_status()
+            resp = await http_get_with_retry(client, "https://www.workingnomads.com/api/exposed_jobs/")
             data = resp.json()
 
         items = data if isinstance(data, list) else []
@@ -306,8 +363,7 @@ class RemoteOKPortalAdapter(SearchProvider):
 
     async def fetch_jobs(self, prefs: UserPreferences) -> List[RawJob]:
         async with httpx.AsyncClient(timeout=12.0, headers={"User-Agent": USER_AGENT}, follow_redirects=True) as client:
-            resp = await client.get("https://remoteok.com/api")
-            resp.raise_for_status()
+            resp = await http_get_with_retry(client, "https://remoteok.com/api")
             data = resp.json()
 
         items = data[1:] if isinstance(data, list) and len(data) > 1 else []
@@ -350,8 +406,7 @@ class HimalayasPortalAdapter(SearchProvider):
 
     async def fetch_jobs(self, prefs: UserPreferences) -> List[RawJob]:
         async with httpx.AsyncClient(timeout=12.0, headers={"User-Agent": USER_AGENT}, follow_redirects=True) as client:
-            resp = await client.get("https://himalayas.app/jobs/api", params={"limit": 30})
-            resp.raise_for_status()
+            resp = await http_get_with_retry(client, "https://himalayas.app/jobs/api", params={"limit": 30})
             data = resp.json()
 
         jobs: List[RawJob] = []
@@ -396,8 +451,7 @@ class WeWorkRemotelyPortalAdapter(SearchProvider):
         url = f"https://weworkremotely.com/categories/{slug}.rss" if slug != "remote-jobs" else "https://weworkremotely.com/remote-jobs.rss"
 
         async with httpx.AsyncClient(timeout=12.0, headers={"User-Agent": USER_AGENT}, follow_redirects=True) as client:
-            resp = await client.get(url)
-            resp.raise_for_status()
+            resp = await http_get_with_retry(client, url)
             xml_text = resp.text
 
         root = ET.fromstring(xml_text)
@@ -884,8 +938,23 @@ class MultiPortalDiscoveryService:
         active_adapters = [self.adapters[pid] for pid in selected_ids if pid in self.adapters]
 
         async def _run_adapter(adapter: SearchProvider) -> Tuple[PortalQueryStatus, List[RawJob]]:
+            if _PORTAL_CIRCUITS.is_open(adapter.portal_id):
+                return (
+                    PortalQueryStatus(
+                        portal_id=adapter.portal_id,
+                        portal_name=adapter.portal_name,
+                        category=adapter.category,
+                        jobs_found=0,
+                        status="skipped",
+                        error="Circuit breaker open after repeated failures",
+                    ),
+                    [],
+                )
+
             try:
-                jobs = await asyncio.wait_for(adapter.fetch_jobs(prefs), timeout=16.0)
+                async with portal_sem:
+                    jobs = await asyncio.wait_for(adapter.fetch_jobs(prefs), timeout=16.0)
+                _PORTAL_CIRCUITS.record_success(adapter.portal_id)
                 status = PortalQueryStatus(
                     portal_id=adapter.portal_id,
                     portal_name=adapter.portal_name,
@@ -895,6 +964,7 @@ class MultiPortalDiscoveryService:
                 )
                 return status, jobs
             except Exception as exc:
+                _PORTAL_CIRCUITS.record_failure(adapter.portal_id)
                 err_msg = str(exc).strip() or type(exc).__name__
                 status = PortalQueryStatus(
                     portal_id=adapter.portal_id,
@@ -906,9 +976,17 @@ class MultiPortalDiscoveryService:
                 )
                 return status, []
 
-        results = await asyncio.gather(*[_run_adapter(ad) for ad in active_adapters])
+        portal_sem = asyncio.Semaphore(6)
+        results = await asyncio.gather(
+            *[_run_adapter(ad) for ad in active_adapters],
+            return_exceptions=True,
+        )
         all_candidates: List[RawJob] = []
-        for status, portal_jobs in results:
+        for res in results:
+            if isinstance(res, Exception):
+                logger.warning(f"Portal adapter exception: {res}")
+                continue
+            status, portal_jobs = res
             portal_statuses.append(status)
             all_candidates.extend(portal_jobs)
 
@@ -988,7 +1066,7 @@ class MultiPortalDiscoveryService:
             if len(w) >= 2 and w.lower() not in {"and", "the", "for", "intern", "internship", "job"}
         ]
         skill_tokens = [s.lower().strip() for s in prefs.skills if s.strip()]
-        loc_tokens = [l.lower().strip() for l in prefs.preferred_locations if l.strip()]
+        loc_tokens = [loc.lower().strip() for loc in prefs.preferred_locations if loc.strip()]
         req_emp = (prefs.employment_type or "Any").lower()
 
         scored: List[Tuple[float, RawJob]] = []
