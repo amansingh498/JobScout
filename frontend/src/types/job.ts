@@ -1,3 +1,15 @@
+export interface AuthUser {
+  id: string;
+  email: string;
+  name: string;
+}
+
+export interface AuthResponse {
+  access_token: string;
+  token_type: string;
+  user: AuthUser;
+}
+
 export interface UserPreferences {
   target_roles: string[];
   sector: string;

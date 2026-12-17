@@ -1,0 +1,45 @@
+name: JobScout CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  backend:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install backend dependencies
+        run: pip install -r backend/requirements.txt
+      - name: Lint backend with ruff
+        run: ruff check backend/ --config backend/pyproject.toml
+      - name: Run Alembic migration smoke test
+        env:
+          APP_ENV: test
+          DATABASE_URL: sqlite+aiosqlite:///./ci_alembic.db
+        run: alembic -c backend/alembic.ini upgrade head
+      - name: Run pytest suite
+        env:
+          APP_ENV: test
+        run: pytest -c backend/pyproject.toml backend/tests
+
+  frontend:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: "npm"
+          cache-dependency-path: frontend/package-lock.json
+      - run: npm ci
+      - run: npx tsc --noEmit
+      - run: npm run build

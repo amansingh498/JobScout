@@ -1,14 +1,61 @@
+databases:
+  - name: jobscout-db
+    plan: free
+    databaseName: jobscout
+    user: jobscout
+
 services:
-  # Backend FastAPI Service
   - type: web
-    name: jobscout-backend
+    name: jobscout-api
     env: python
-    rootDir: backend
-    buildCommand: pip install -r requirements.txt
-    startCommand: uvicorn main:app --host 0.0.0.0 --port $PORT
+    plan: free
+    buildCommand: pip install -r backend/requirements.txt
+    preDeployCommand: alembic -c backend/alembic.ini upgrade head
+    startCommand: uvicorn backend.main:app --host 0.0.0.0 --port $PORT
+    healthCheckPath: /healthz
     envVars:
       - key: PYTHON_VERSION
-        value: 3.11.0
+        value: 3.11.9
+      - key: APP_ENV
+        value: production
+      - key: RUN_IN_PROCESS_WORKER
+        value: "false"
+      - key: GEMINI_MODEL
+        value: gemini-3.5-flash-lite
+      - key: DATABASE_URL
+        fromDatabase:
+          name: jobscout-db
+          property: connectionString
+      - key: JWT_SECRET_KEY
+        generateValue: true
+      - key: ALLOWED_ORIGINS
+        sync: false
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: TAVILY_API_KEY
+        sync: false
+      - key: SERPAPI_API_KEY
+        sync: false
+
+  - type: worker
+    name: jobscout-worker
+    env: python
+    plan: starter
+    buildCommand: pip install -r backend/requirements.txt
+    startCommand: python -m backend.worker
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.11.9
+      - key: APP_ENV
+        value: production
+      - key: GEMINI_MODEL
+        value: gemini-3.5-flash-lite
+      - key: DATABASE_URL
+        fromDatabase:
+          name: jobscout-db
+          property: connectionString
+      - key: JWT_SECRET_KEY
+        sync: false
       - key: GEMINI_API_KEY
         sync: false
       - key: TAVILY_API_KEY

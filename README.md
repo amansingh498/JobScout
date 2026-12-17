@@ -38,8 +38,9 @@ Autonomous Multi-Portal & Sector-Wise Job Research Agent that discovers live lis
 
 | Method | Endpoint | Description |
 |---|---|---|
-| `POST` | `/api/search` | Dispatch a multi-portal, sector-aware background search |
-| `GET` | `/api/search` | List persistent search history |
+| `POST` | `/api/auth/register` / `login` | JWT account registration & login (scopes searches, saved jobs & alert rules) |
+| `POST` | `/api/search` | Enqueue a multi-portal, sector-aware research job into `task_queue` |
+| `GET` | `/api/search` | List authenticated user's persistent search history |
 | `GET` | `/api/search/{search_id}` | Poll live 7-step progress and ranked results |
 | `DELETE` | `/api/search/{search_id}` | Delete a search history record |
 | `GET` | `/api/jobs` | Browse & filter persisted jobs (`sector`, `portal_id`, `work_mode`, `saved_only`, `q`) |
@@ -47,12 +48,12 @@ Autonomous Multi-Portal & Sector-Wise Job Research Agent that discovers live lis
 | `GET` | `/api/jobs/portals` | List all 11 portals with sync counts and status |
 | `PATCH` | `/api/jobs/portals/{portal_id}` | Enable or disable a portal persistently |
 | `GET` | `/api/jobs/sectors` | List all 12 sectors with live DB job counts |
-| `GET` | `/api/alerts` | List generated job alerts & unread count |
+| `GET` | `/api/alerts` | List user-scoped job alerts & unread count |
 | `GET` / `POST` / `PATCH` / `DELETE` | `/api/alerts/rules` | Manage automated Watchlist Rules & sync intervals |
-| `POST` | `/api/alerts/sync` | Trigger an immediate background portal sync |
+| `POST` | `/api/alerts/sync` | Enqueue an idempotent background portal sync |
 | `GET` | `/api/alerts/sync-status` | Inspect active sync state & sync execution logs |
-| `POST` | `/api/resume/parse` | Upload & parse a candidate resume |
-| `GET` | `/api/health` | Service health check |
+| `POST` | `/api/resume/parse` | Upload & parse a resume (5 MB limit, signature validation, threadpool extraction) |
+| `GET` | `/healthz` / `/readyz` | Liveness and PostgreSQL/SQLite readiness probes |
 
 ---
 
@@ -89,18 +90,14 @@ Open **[http://localhost:3000](http://localhost:3000)** (Search at `/search`, Pe
 
 ---
 
-## 🌐 Cloud Deployment (Render + Vercel)
-
-### Backend on Render
-1. Create a **Web Service** on [render.com](https://render.com) connected to `amansingh498/JobScout`.
-2. Configure:
-   - **Root Directory**: `backend`
-   - **Runtime**: `Python 3`
-   - **Build Command**: `pip install -r requirements.txt`
-   - **Start Command**: `uvicorn main:app --host 0.0.0.0 --port $PORT`
-3. Add optional environment variables (`DATABASE_URL` for PostgreSQL, `GEMINI_API_KEY`, `TAVILY_API_KEY`, `SERPAPI_API_KEY`).
-
-### Frontend on Vercel
-1. Import the repository on [vercel.com](https://vercel.com) with **Root Directory** set to `frontend` and **Framework Preset** `Next.js`.
-2. Add `NEXT_PUBLIC_API_URL` pointing to your Render backend URL + `/api` (e.g. `https://jobscout-backend.onrender.com/api`).
-3. Deploy.
+### 4. Production Deployment (Render Blueprint + Docker Compose)
+- **Local Full-Stack with PostgreSQL & Dedicated Worker:**
+  ```bash
+  docker compose up --build
+  ```
+- **Render Blueprint (`render.yaml`):** Deploys Managed PostgreSQL (`jobscout-db`), Web API (`uvicorn backend.main:app` with `preDeployCommand: alembic -c backend/alembic.ini upgrade head`), and dedicated background worker (`python -m backend.worker`).
+- **Tests & Linting:**
+  ```bash
+  ruff check backend/ --config backend/pyproject.toml
+  pytest -c backend/pyproject.toml
+  ```

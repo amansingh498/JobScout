@@ -15,6 +15,8 @@ import {
   getSyncStatus,
   getSectors,
   saveJobStatus,
+  getStoredToken,
+  promptAuthModal,
 } from '@/lib/api';
 import { AlertRuleInfo, JobAlertInfo, SectorInfo, SyncLogInfo } from '@/types/job';
 import {
@@ -57,6 +59,11 @@ export default function AlertsPage() {
   const [creatingRule, setCreatingRule] = useState(false);
 
   const loadAll = useCallback(async () => {
+    if (!getStoredToken()) {
+      setFeedback('Please sign in (or click 1-Click Demo Account) to manage your Watchlist Rules and Alerts.');
+      promptAuthModal();
+      return;
+    }
     try {
       const [alertsRes, rulesRes, syncRes, secRes] = await Promise.all([
         getAlerts(unreadOnly, 100),
@@ -70,6 +77,7 @@ export default function AlertsPage() {
       setLogs(syncRes.logs);
       setIsSyncing(syncRes.is_syncing);
       if (secRes.length > 0) setSectors(secRes);
+      setFeedback((prev) => (prev?.includes('Please sign in') ? null : prev));
     } catch (e) {
       console.error('Failed to load alerts data:', e);
     }
@@ -77,6 +85,9 @@ export default function AlertsPage() {
 
   useEffect(() => {
     loadAll();
+    const onAuth = () => loadAll();
+    window.addEventListener('jobscout:auth-changed', onAuth);
+    return () => window.removeEventListener('jobscout:auth-changed', onAuth);
   }, [loadAll]);
 
   // Poll every 2.5s while a background sync is actively running

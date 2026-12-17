@@ -1,4 +1,6 @@
 import {
+  AuthResponse,
+  AuthUser,
   UserPreferences,
   SearchRequest,
   ResumeParseResult,
@@ -11,6 +13,52 @@ import {
   AlertsListResponse,
   SyncStatusResponse,
 } from '@/types/job';
+
+const AUTH_TOKEN_KEY = 'jobscout_auth_token_v1';
+const AUTH_USER_KEY = 'jobscout_auth_user_v1';
+
+export function getStoredToken(): string | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    return localStorage.getItem(AUTH_TOKEN_KEY);
+  } catch {
+    return null;
+  }
+}
+
+export function getStoredUser(): AuthUser | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    const raw = localStorage.getItem(AUTH_USER_KEY);
+    return raw ? (JSON.parse(raw) as AuthUser) : null;
+  } catch {
+    return null;
+  }
+}
+
+export function setAuthSession(token: string, user: AuthUser): void {
+  if (typeof window === 'undefined') return;
+  try {
+    localStorage.setItem(AUTH_TOKEN_KEY, token);
+    localStorage.setItem(AUTH_USER_KEY, JSON.stringify(user));
+    window.dispatchEvent(new CustomEvent('jobscout:auth-changed', { detail: user }));
+  } catch {}
+}
+
+export function clearAuthSession(): void {
+  if (typeof window === 'undefined') return;
+  try {
+    localStorage.removeItem(AUTH_TOKEN_KEY);
+    localStorage.removeItem(AUTH_USER_KEY);
+    window.dispatchEvent(new CustomEvent('jobscout:auth-changed', { detail: null }));
+  } catch {}
+}
+
+export function promptAuthModal(): void {
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent('jobscout:auth-required'));
+  }
+}
 
 export function getApiBase(): string {
   const envUrl = process.env.NEXT_PUBLIC_API_URL;
@@ -36,37 +84,48 @@ export function getApiBase(): string {
   return 'http://localhost:8000/api';
 }
 
-async function fetchWithFallback(endpoint: string, options: RequestInit): Promise<Response> {
+async function fetchWithFallback(endpoint: string, options: RequestInit = {}): Promise<Response> {
   const primaryBase = getApiBase();
   const primaryUrl = `${primaryBase}${endpoint}`;
 
-  try {
-    const res = await fetch(primaryUrl, options);
-    if (res.ok) {
-      return res;
-    }
+  const token = getStoredToken();
+  const mergedHeaders = new Headers(options.headers || {});
+  if (token && !mergedHeaders.has('Authorization')) {
+    mergedHeaders.set('Authorization', `Bearer ${token}`);
+  }
+  const reqOpts: RequestInit = { ...options, headers: mergedHeaders };
 
-    if (typeof window !== 'undefined' && !primaryUrl.startsWith('/backend-api')) {
+  const handleAuthStatus = (res: Response) => {
+    if (res.status === 401 && !endpoint.startsWith('/auth/')) {
+      clearAuthSession();
+      promptAuthModal();
+    }
+    return res;
+  };
+
+  try {
+    const res = await fetch(primaryUrl, reqOpts);
+    if (res.ok) return res;
+
+    if (res.status !== 401 && typeof window !== 'undefined' && !primaryUrl.startsWith('/backend-api')) {
       const fallbackUrl = `/backend-api/api${endpoint}`;
       try {
-        const fallbackRes = await fetch(fallbackUrl, options);
-        if (fallbackRes.ok) {
-          return fallbackRes;
-        }
+        const fallbackRes = await fetch(fallbackUrl, reqOpts);
+        if (fallbackRes.ok) return fallbackRes;
       } catch (fallbackErr) {
         console.warn('Fallback proxy failed:', fallbackErr);
       }
     }
 
-    return res;
+    return handleAuthStatus(res);
   } catch (primaryErr: any) {
     console.warn(`Primary fetch to ${primaryUrl} failed:`, primaryErr);
 
     if (typeof window !== 'undefined' && !primaryUrl.startsWith('/backend-api')) {
       const fallbackUrl = `/backend-api/api${endpoint}`;
       try {
-        const fallbackRes = await fetch(fallbackUrl, options);
-        return fallbackRes;
+        const fallbackRes = await fetch(fallbackUrl, reqOpts);
+        return handleAuthStatus(fallbackRes);
       } catch (fallbackErr) {
         console.warn('Fallback proxy also failed:', fallbackErr);
       }
@@ -74,6 +133,47 @@ async function fetchWithFallback(endpoint: string, options: RequestInit): Promis
 
     throw primaryErr;
   }
+}
+
+export async function registerUser(email: string, name: string, password: string): Promise<AuthResponse> {
+  const res = await fetchWithFallback('/auth/register', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ email, name, password }),
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({ detail: 'Registration failed' }));
+    throw new Error(err.detail || 'Registration failed');
+  }
+  const data: AuthResponse = await res.json();
+  setAuthSession(data.access_token, data.user);
+  return data;
+}
+
+export async function loginUser(email: string, password: string): Promise<AuthResponse> {
+  const res = await fetchWithFallback('/auth/login', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ email, password }),
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({ detail: 'Invalid email or password' }));
+    throw new Error(err.detail || 'Login failed');
+  }
+  const data: AuthResponse = await res.json();
+  setAuthSession(data.access_token, data.user);
+  return data;
+}
+
+export async function demoLogin(): Promise<AuthResponse> {
+  const res = await fetchWithFallback('/auth/demo', { method: 'POST' });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({ detail: 'Demo login unavailable' }));
+    throw new Error(err.detail || 'Demo login unavailable');
+  }
+  const data: AuthResponse = await res.json();
+  setAuthSession(data.access_token, data.user);
+  return data;
 }
 
 export async function uploadAndParseResume(file: File): Promise<ResumeParseResult> {
@@ -89,7 +189,7 @@ export async function uploadAndParseResume(file: File): Promise<ResumeParseResul
 
     if (!res.ok) {
       const err = await res.json().catch(() => ({ detail: `HTTP ${res.status}: Failed to reach ${targetUrl}` }));
-      throw new Error(err.detail || `Server returned error ${res.status} for ${targetUrl}`);
+      throw new Error(err.detail || `Server returned error ${res.status}`);
     }
     return await res.json();
   } catch (error: any) {
@@ -111,7 +211,7 @@ export async function createSearch(preferences: UserPreferences): Promise<{ sear
 
     if (!res.ok) {
       const err = await res.json().catch(() => ({ detail: `HTTP ${res.status}: Failed to reach ${targetUrl}` }));
-      throw new Error(err.detail || `Server returned error ${res.status} for ${targetUrl}`);
+      throw new Error(err.detail || `Server returned error ${res.status}`);
     }
     return await res.json();
   } catch (error: any) {
@@ -123,18 +223,17 @@ export async function createSearch(preferences: UserPreferences): Promise<{ sear
 }
 
 export async function getSearchStatus(searchId: string): Promise<SearchRequest> {
-  const res = await fetchWithFallback(`/search/${searchId}`, {
-    cache: 'no-store',
-  });
+  const res = await fetchWithFallback(`/search/${searchId}`, { cache: 'no-store' });
   if (!res.ok) {
-    throw new Error('Search request not found');
+    const err = await res.json().catch(() => ({ detail: 'Search request not found' }));
+    throw new Error(err.detail || 'Search request not found');
   }
   return res.json();
 }
 
 export async function getSearchHistory(): Promise<SearchHistoryItem[]> {
   const res = await fetchWithFallback('/search', { cache: 'no-store' });
-  if (!res.ok) throw new Error('Failed to load search history');
+  if (!res.ok) throw new Error('Sign in required to load your search history');
   return res.json();
 }
 
@@ -155,7 +254,10 @@ export async function togglePortal(portalId: string, enabled: boolean): Promise<
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ enabled }),
   });
-  if (!res.ok) throw new Error('Failed to update portal');
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({ detail: 'Failed to update portal' }));
+    throw new Error(err.detail || 'Failed to update portal');
+  }
   return res.json();
 }
 
@@ -187,7 +289,10 @@ export async function getPersistedJobs(params?: {
 
   const qs = sp.toString();
   const res = await fetchWithFallback(`/jobs${qs ? `?${qs}` : ''}`, { cache: 'no-store' });
-  if (!res.ok) throw new Error('Failed to load persisted jobs');
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({ detail: 'Failed to load persisted jobs' }));
+    throw new Error(err.detail || 'Failed to load persisted jobs');
+  }
   return res.json();
 }
 
@@ -197,7 +302,10 @@ export async function saveJobStatus(jobId: string, status: string, notes = ''): 
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ job_id: jobId, status, notes }),
   });
-  if (!res.ok) throw new Error('Failed to save job status');
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({ detail: 'Failed to save job status' }));
+    throw new Error(err.detail || 'Failed to save job status');
+  }
   return res.json();
 }
 
@@ -214,7 +322,7 @@ export async function checkBackendHealth(): Promise<{ status: string; is_syncing
 
 export async function getAlerts(unreadOnly = false, limit = 50): Promise<AlertsListResponse> {
   const res = await fetchWithFallback(`/alerts?unread_only=${unreadOnly}&limit=${limit}`, { cache: 'no-store' });
-  if (!res.ok) throw new Error('Failed to load alerts');
+  if (!res.ok) throw new Error('Sign in required to load alerts');
   return res.json();
 }
 
@@ -235,7 +343,7 @@ export async function deleteAlert(alertId: string): Promise<void> {
 
 export async function getAlertRules(): Promise<AlertRuleInfo[]> {
   const res = await fetchWithFallback('/alerts/rules', { cache: 'no-store' });
-  if (!res.ok) throw new Error('Failed to load alert rules');
+  if (!res.ok) throw new Error('Sign in required to load watchlist rules');
   return res.json();
 }
 
@@ -245,7 +353,10 @@ export async function createAlertRule(payload: AlertRuleCreate): Promise<AlertRu
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(payload),
   });
-  if (!res.ok) throw new Error('Failed to create alert rule');
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({ detail: 'Failed to create alert rule' }));
+    throw new Error(err.detail || 'Failed to create alert rule');
+  }
   return res.json();
 }
 
@@ -270,7 +381,10 @@ export async function deleteAlertRule(ruleId: string): Promise<void> {
 export async function triggerPortalSync(ruleId?: string): Promise<{ status: string; sync_id?: string; message: string }> {
   const qs = ruleId ? `?rule_id=${encodeURIComponent(ruleId)}` : '';
   const res = await fetchWithFallback(`/alerts/sync${qs}`, { method: 'POST' });
-  if (!res.ok) throw new Error('Failed to trigger sync');
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({ detail: 'Failed to trigger sync' }));
+    throw new Error(err.detail || 'Failed to trigger sync');
+  }
   return res.json();
 }
 

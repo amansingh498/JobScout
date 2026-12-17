@@ -3,7 +3,7 @@
 import React, { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { Bell, RefreshCw } from 'lucide-react';
-import { getAlerts, getSyncStatus } from '@/lib/api';
+import { getAlerts, getStoredToken, getSyncStatus } from '@/lib/api';
 
 export function AlertBell() {
   const [unreadCount, setUnreadCount] = useState(0);
@@ -12,6 +12,13 @@ export function AlertBell() {
   useEffect(() => {
     let active = true;
     const poll = async () => {
+      if (!getStoredToken()) {
+        if (active) {
+          setUnreadCount(0);
+          setIsSyncing(false);
+        }
+        return;
+      }
       try {
         const [alertsRes, syncRes] = await Promise.all([
           getAlerts(true, 1),
@@ -22,14 +29,16 @@ export function AlertBell() {
           setIsSyncing(Boolean(syncRes.is_syncing));
         }
       } catch {
-        // Ignore transient offline states
+        // Ignore transient offline or auth states
       }
     };
 
     poll();
+    window.addEventListener('jobscout:auth-changed', poll);
     const timer = setInterval(poll, 20000);
     return () => {
       active = false;
+      window.removeEventListener('jobscout:auth-changed', poll);
       clearInterval(timer);
     };
   }, []);

@@ -9,6 +9,7 @@ import {
   togglePortal,
   getSearchHistory,
   deleteSearchHistory,
+  getStoredToken,
 } from '@/lib/api';
 import { Job, PortalInfo, SectorInfo, SearchHistoryItem } from '@/types/job';
 import { JobCard } from '@/components/job-card';
@@ -38,6 +39,7 @@ export default function ExplorerPage() {
   const loadExplorerData = useCallback(async () => {
     setLoading(true);
     try {
+      const hasToken = Boolean(getStoredToken());
       const [jobsRes, sectorsRes, portalsRes, historyRes] = await Promise.all([
         getPersistedJobs({
           sector: selectedSector,
@@ -49,7 +51,7 @@ export default function ExplorerPage() {
         }),
         getSectors(),
         getPortals(),
-        getSearchHistory(),
+        hasToken ? getSearchHistory().catch(() => [] as SearchHistoryItem[]) : Promise.resolve([] as SearchHistoryItem[]),
       ]);
       setJobs(jobsRes.jobs);
       setTotalJobs(jobsRes.total);
@@ -65,6 +67,9 @@ export default function ExplorerPage() {
 
   useEffect(() => {
     loadExplorerData();
+    const onAuth = () => loadExplorerData();
+    window.addEventListener('jobscout:auth-changed', onAuth);
+    return () => window.removeEventListener('jobscout:auth-changed', onAuth);
   }, [loadExplorerData]);
 
   const handleTogglePortal = async (portal: PortalInfo) => {

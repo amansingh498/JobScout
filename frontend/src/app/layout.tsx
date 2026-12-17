@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { AlertBell } from "@/components/alert-bell";
+import { AuthMenu } from "@/components/auth-menu";
 import "./globals.css";
 
 export const metadata: Metadata = {
@@ -52,6 +53,7 @@ export default function RootLayout({
               >
                 <span>New Search</span>
               </Link>
+              <AuthMenu />
               <a
                 href="https://github.com/amansingh498/JobScout"
                 target="_blank"
