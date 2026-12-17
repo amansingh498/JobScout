@@ -47,6 +47,10 @@ Autonomous Multi-Portal & Sector-Wise Job Research Agent that discovers live lis
 | `GET` | `/api/jobs/portals` | List all 11 portals with sync counts and status |
 | `PATCH` | `/api/jobs/portals/{portal_id}` | Enable or disable a portal persistently |
 | `GET` | `/api/jobs/sectors` | List all 12 sectors with live DB job counts |
+| `GET` | `/api/alerts` | List generated job alerts & unread count |
+| `GET` / `POST` / `PATCH` / `DELETE` | `/api/alerts/rules` | Manage automated Watchlist Rules & sync intervals |
+| `POST` | `/api/alerts/sync` | Trigger an immediate background portal sync |
+| `GET` | `/api/alerts/sync-status` | Inspect active sync state & sync execution logs |
 | `POST` | `/api/resume/parse` | Upload & parse a candidate resume |
 | `GET` | `/api/health` | Service health check |
 

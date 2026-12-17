@@ -175,3 +175,64 @@ export interface PersistedJobsResponse {
   sector_counts: Record<string, number>;
   portal_counts: Record<string, number>;
 }
+
+export interface AlertRuleCreate {
+  name: string;
+  sector: string;
+  target_roles: string[];
+  skills: string[];
+  preferred_locations: string[];
+  employment_type: string;
+  remote_allowed: boolean;
+  min_match_score: number;
+  sync_interval_minutes: number;
+  enabled: boolean;
+}
+
+export interface AlertRuleInfo extends AlertRuleCreate {
+  id: string;
+  last_run_at?: string | null;
+  created_at: string;
+}
+
+export interface JobAlertInfo {
+  id: string;
+  rule_id: string;
+  rule_name: string;
+  job_id: string;
+  dedup_key: string;
+  title: string;
+  company: string;
+  portal_name: string;
+  sector: string;
+  location?: string | null;
+  work_mode?: string | null;
+  match_score: number;
+  source_url: string;
+  is_read: boolean;
+  created_at: string;
+}
+
+export interface SyncLogInfo {
+  id: string;
+  trigger_type: string;
+  status: string;
+  portals_synced: number;
+  jobs_fetched: number;
+  new_jobs_persisted: number;
+  alerts_generated: number;
+  error?: string | null;
+  started_at: string;
+  finished_at?: string | null;
+}
+
+export interface AlertsListResponse {
+  unread_count: number;
+  total: number;
+  alerts: JobAlertInfo[];
+}
+
+export interface SyncStatusResponse {
+  is_syncing: boolean;
+  logs: SyncLogInfo[];
+}

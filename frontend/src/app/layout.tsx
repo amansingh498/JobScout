@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import Link from "next/link";
+import { AlertBell } from "@/components/alert-bell";
 import "./globals.css";
 
 export const metadata: Metadata = {
@@ -38,6 +39,7 @@ export default function RootLayout({
             </Link>
 
             <nav className="flex items-center gap-2.5 text-sm font-medium">
+              <AlertBell />
               <Link
                 href="/explorer"
                 className="px-3.5 py-2 rounded-xl text-xs font-semibold text-slate-200 bg-slate-900 hover:bg-slate-800 border border-slate-700/80 transition-colors"

@@ -6,6 +6,10 @@ import {
   SectorInfo,
   SearchHistoryItem,
   PersistedJobsResponse,
+  AlertRuleCreate,
+  AlertRuleInfo,
+  AlertsListResponse,
+  SyncStatusResponse,
 } from '@/types/job';
 
 export function getApiBase(): string {
@@ -202,8 +206,76 @@ export async function unsaveJob(jobId: string): Promise<void> {
   if (!res.ok) throw new Error('Failed to remove saved job');
 }
 
-export async function checkBackendHealth(): Promise<{ status: string }> {
+export async function checkBackendHealth(): Promise<{ status: string; is_syncing?: boolean }> {
   const res = await fetchWithFallback('/health', { cache: 'no-store' });
   if (!res.ok) throw new Error('Backend offline');
+  return res.json();
+}
+
+export async function getAlerts(unreadOnly = false, limit = 50): Promise<AlertsListResponse> {
+  const res = await fetchWithFallback(`/alerts?unread_only=${unreadOnly}&limit=${limit}`, { cache: 'no-store' });
+  if (!res.ok) throw new Error('Failed to load alerts');
+  return res.json();
+}
+
+export async function markAlertRead(alertId: string): Promise<void> {
+  const res = await fetchWithFallback(`/alerts/${alertId}/read`, { method: 'POST' });
+  if (!res.ok) throw new Error('Failed to mark alert read');
+}
+
+export async function markAllAlertsRead(): Promise<void> {
+  const res = await fetchWithFallback('/alerts/read-all', { method: 'POST' });
+  if (!res.ok) throw new Error('Failed to mark all alerts read');
+}
+
+export async function deleteAlert(alertId: string): Promise<void> {
+  const res = await fetchWithFallback(`/alerts/${alertId}`, { method: 'DELETE' });
+  if (!res.ok) throw new Error('Failed to delete alert');
+}
+
+export async function getAlertRules(): Promise<AlertRuleInfo[]> {
+  const res = await fetchWithFallback('/alerts/rules', { cache: 'no-store' });
+  if (!res.ok) throw new Error('Failed to load alert rules');
+  return res.json();
+}
+
+export async function createAlertRule(payload: AlertRuleCreate): Promise<AlertRuleInfo> {
+  const res = await fetchWithFallback('/alerts/rules', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+  if (!res.ok) throw new Error('Failed to create alert rule');
+  return res.json();
+}
+
+export async function updateAlertRule(
+  ruleId: string,
+  payload: Partial<AlertRuleCreate>
+): Promise<AlertRuleInfo> {
+  const res = await fetchWithFallback(`/alerts/rules/${ruleId}`, {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+  if (!res.ok) throw new Error('Failed to update alert rule');
+  return res.json();
+}
+
+export async function deleteAlertRule(ruleId: string): Promise<void> {
+  const res = await fetchWithFallback(`/alerts/rules/${ruleId}`, { method: 'DELETE' });
+  if (!res.ok) throw new Error('Failed to delete alert rule');
+}
+
+export async function triggerPortalSync(ruleId?: string): Promise<{ status: string; sync_id?: string; message: string }> {
+  const qs = ruleId ? `?rule_id=${encodeURIComponent(ruleId)}` : '';
+  const res = await fetchWithFallback(`/alerts/sync${qs}`, { method: 'POST' });
+  if (!res.ok) throw new Error('Failed to trigger sync');
+  return res.json();
+}
+
+export async function getSyncStatus(): Promise<SyncStatusResponse> {
+  const res = await fetchWithFallback('/alerts/sync-status', { cache: 'no-store' });
+  if (!res.ok) throw new Error('Failed to load sync status');
   return res.json();
 }
