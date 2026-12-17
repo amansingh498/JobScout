@@ -5,8 +5,10 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import select, desc, update, delete, func
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from backend.core.rate_limit import rate_limit
+from backend.core.security import get_current_user
 from backend.database.database import get_db
-from backend.database.models import AlertRuleModel, JobAlertModel, SyncLogModel
+from backend.database.models import AlertRuleModel, JobAlertModel, SyncLogModel, TaskQueueModel, UserModel
 from backend.schemas.alerts import (
     AlertRuleCreate,
     AlertRuleUpdate,
@@ -62,13 +64,19 @@ def _alert_to_info(a: JobAlertModel) -> JobAlertInfo:
 async def list_alerts(
     unread_only: bool = Query(default=False),
     limit: int = Query(default=50, ge=1, le=200),
+    current_user: UserModel = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
     unread_count = (
-        await db.execute(select(func.count(JobAlertModel.id)).where(JobAlertModel.is_read.is_(False)))
+        await db.execute(
+            select(func.count(JobAlertModel.id)).where(
+                JobAlertModel.user_id == current_user.id,
+                JobAlertModel.is_read.is_(False),
+            )
+        )
     ).scalar() or 0
 
-    stmt = select(JobAlertModel)
+    stmt = select(JobAlertModel).where(JobAlertModel.user_id == current_user.id)
     if unread_only:
         stmt = stmt.where(JobAlertModel.is_read.is_(False))
     stmt = stmt.order_by(desc(JobAlertModel.created_at)).limit(limit)
@@ -82,27 +90,46 @@ async def list_alerts(
 
 
 @router.post("/read-all", response_model=dict)
-async def mark_all_alerts_read(db: AsyncSession = Depends(get_db)):
-    await db.execute(update(JobAlertModel).values(is_read=True))
+async def mark_all_alerts_read(
+    current_user: UserModel = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    await db.execute(
+        update(JobAlertModel).where(JobAlertModel.user_id == current_user.id).values(is_read=True)
+    )
     await db.commit()
     return {"marked_all_read": True}
 
 
 @router.get("/rules", response_model=List[AlertRuleInfo])
-async def list_alert_rules(db: AsyncSession = Depends(get_db)):
-    rows = (await db.execute(select(AlertRuleModel).order_by(desc(AlertRuleModel.created_at)))).scalars().all()
+async def list_alert_rules(
+    current_user: UserModel = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    rows = (
+        await db.execute(
+            select(AlertRuleModel)
+            .where(AlertRuleModel.user_id == current_user.id)
+            .order_by(desc(AlertRuleModel.created_at))
+        )
+    ).scalars().all()
     return [_rule_to_info(r) for r in rows]
 
 
 @router.post("/rules", response_model=AlertRuleInfo)
-async def create_alert_rule(payload: AlertRuleCreate, db: AsyncSession = Depends(get_db)):
+async def create_alert_rule(
+    payload: AlertRuleCreate,
+    current_user: UserModel = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
     rule = AlertRuleModel(
         id=str(uuid.uuid4()),
+        user_id=current_user.id,
         name=payload.name.strip(),
         sector=payload.sector,
         target_roles=[r.strip() for r in payload.target_roles if r.strip()],
         skills=[s.strip() for s in payload.skills if s.strip()],
-        preferred_locations=[l.strip() for l in payload.preferred_locations if l.strip()],
+        preferred_locations=[loc.strip() for loc in payload.preferred_locations if loc.strip()],
         employment_type=payload.employment_type,
         remote_allowed=payload.remote_allowed,
         min_match_score=payload.min_match_score,
@@ -117,8 +144,20 @@ async def create_alert_rule(payload: AlertRuleCreate, db: AsyncSession = Depends
 
 
 @router.patch("/rules/{rule_id}", response_model=AlertRuleInfo)
-async def update_alert_rule(rule_id: str, payload: AlertRuleUpdate, db: AsyncSession = Depends(get_db)):
-    rule = (await db.execute(select(AlertRuleModel).where(AlertRuleModel.id == rule_id))).scalars().first()
+async def update_alert_rule(
+    rule_id: str,
+    payload: AlertRuleUpdate,
+    current_user: UserModel = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    rule = (
+        await db.execute(
+            select(AlertRuleModel).where(
+                AlertRuleModel.id == rule_id,
+                AlertRuleModel.user_id == current_user.id,
+            )
+        )
+    ).scalars().first()
     if not rule:
         raise HTTPException(status_code=404, detail="Alert rule not found")
 
@@ -131,23 +170,67 @@ async def update_alert_rule(rule_id: str, payload: AlertRuleUpdate, db: AsyncSes
 
 
 @router.delete("/rules/{rule_id}", response_model=dict)
-async def delete_alert_rule(rule_id: str, db: AsyncSession = Depends(get_db)):
-    rule = (await db.execute(select(AlertRuleModel).where(AlertRuleModel.id == rule_id))).scalars().first()
+async def delete_alert_rule(
+    rule_id: str,
+    current_user: UserModel = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    rule = (
+        await db.execute(
+            select(AlertRuleModel).where(
+                AlertRuleModel.id == rule_id,
+                AlertRuleModel.user_id == current_user.id,
+            )
+        )
+    ).scalars().first()
     if not rule:
         raise HTTPException(status_code=404, detail="Alert rule not found")
-    await db.execute(delete(JobAlertModel).where(JobAlertModel.rule_id == rule_id))
+    await db.execute(
+        delete(JobAlertModel).where(
+            JobAlertModel.rule_id == rule_id,
+            JobAlertModel.user_id == current_user.id,
+        )
+    )
     await db.delete(rule)
     await db.commit()
     return {"deleted": True, "rule_id": rule_id}
 
 
-@router.post("/sync", response_model=dict)
-async def trigger_portal_sync(rule_id: Optional[str] = Query(default=None)):
+@router.post("/sync", response_model=dict, dependencies=[Depends(rate_limit(strict=True))])
+async def trigger_portal_sync(
+    rule_id: Optional[str] = Query(default=None),
+    current_user: UserModel = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    if rule_id:
+        owned = (
+            await db.execute(
+                select(AlertRuleModel).where(
+                    AlertRuleModel.id == rule_id,
+                    AlertRuleModel.user_id == current_user.id,
+                )
+            )
+        ).scalars().first()
+        if not owned:
+            raise HTTPException(status_code=404, detail="Alert rule not found")
+
     return await sync_scheduler.trigger_manual_sync(rule_id=rule_id)
 
 
 @router.get("/sync-status", response_model=Dict[str, Any])
-async def get_sync_status(limit: int = Query(default=15, ge=1, le=50), db: AsyncSession = Depends(get_db)):
+async def get_sync_status(
+    limit: int = Query(default=15, ge=1, le=50),
+    current_user: UserModel = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    active_task = (
+        await db.execute(
+            select(TaskQueueModel.id).where(
+                TaskQueueModel.task_type == "portal_sync",
+                TaskQueueModel.status.in_(["queued", "running"]),
+            )
+        )
+    ).first()
     rows = (await db.execute(select(SyncLogModel).order_by(desc(SyncLogModel.started_at)).limit(limit))).scalars().all()
     logs = [
         SyncLogInfo(
@@ -165,14 +248,25 @@ async def get_sync_status(limit: int = Query(default=15, ge=1, le=50), db: Async
         for r in rows
     ]
     return {
-        "is_syncing": sync_scheduler.is_syncing,
+        "is_syncing": bool(active_task) or sync_scheduler.is_syncing,
         "logs": logs,
     }
 
 
 @router.post("/{alert_id}/read", response_model=dict)
-async def mark_alert_read(alert_id: str, db: AsyncSession = Depends(get_db)):
-    alert = (await db.execute(select(JobAlertModel).where(JobAlertModel.id == alert_id))).scalars().first()
+async def mark_alert_read(
+    alert_id: str,
+    current_user: UserModel = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    alert = (
+        await db.execute(
+            select(JobAlertModel).where(
+                JobAlertModel.id == alert_id,
+                JobAlertModel.user_id == current_user.id,
+            )
+        )
+    ).scalars().first()
     if not alert:
         raise HTTPException(status_code=404, detail="Alert not found")
     alert.is_read = True
@@ -181,8 +275,19 @@ async def mark_alert_read(alert_id: str, db: AsyncSession = Depends(get_db)):
 
 
 @router.delete("/{alert_id}", response_model=dict)
-async def delete_alert(alert_id: str, db: AsyncSession = Depends(get_db)):
-    alert = (await db.execute(select(JobAlertModel).where(JobAlertModel.id == alert_id))).scalars().first()
+async def delete_alert(
+    alert_id: str,
+    current_user: UserModel = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    alert = (
+        await db.execute(
+            select(JobAlertModel).where(
+                JobAlertModel.id == alert_id,
+                JobAlertModel.user_id == current_user.id,
+            )
+        )
+    ).scalars().first()
     if not alert:
         raise HTTPException(status_code=404, detail="Alert not found")
     await db.delete(alert)

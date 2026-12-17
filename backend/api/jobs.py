@@ -6,8 +6,9 @@ from pydantic import BaseModel
 from sqlalchemy import select, desc, func, or_
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from backend.core.security import get_current_user, get_optional_user
 from backend.database.database import get_db
-from backend.database.models import JobModel, JobPortalModel, SavedJobModel
+from backend.database.models import JobModel, JobPortalModel, SavedJobModel, UserModel
 from backend.schemas.job import (
     Job,
     PortalInfo,
@@ -63,7 +64,6 @@ def _model_to_job(row: JobModel, saved_status: Optional[str] = None) -> Job:
 @router.get("/portals", response_model=List[PortalInfo])
 async def get_portals(db: AsyncSession = Depends(get_db)):
     rows = await ensure_portals_seeded()
-    # Count persisted jobs per portal
     counts_stmt = select(JobModel.portal_id, func.count(JobModel.id)).group_by(JobModel.portal_id)
     counts = dict((await db.execute(counts_stmt)).all())
 
@@ -86,7 +86,12 @@ async def get_portals(db: AsyncSession = Depends(get_db)):
 
 
 @router.patch("/portals/{portal_id}", response_model=PortalInfo)
-async def toggle_portal(portal_id: str, payload: PortalTogglePayload, db: AsyncSession = Depends(get_db)):
+async def toggle_portal(
+    portal_id: str,
+    payload: PortalTogglePayload,
+    current_user: UserModel = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
     await ensure_portals_seeded()
     stmt = select(JobPortalModel).where(JobPortalModel.portal_id == portal_id)
     portal = (await db.execute(stmt)).scalars().first()
@@ -138,10 +143,18 @@ async def list_persisted_jobs(
     q: Optional[str] = Query(default=None),
     limit: int = Query(default=50, ge=1, le=200),
     offset: int = Query(default=0, ge=0),
+    optional_user: Optional[UserModel] = Depends(get_optional_user),
     db: AsyncSession = Depends(get_db),
 ):
-    saved_rows = (await db.execute(select(SavedJobModel))).scalars().all()
-    saved_map = {s.job_id: s.status for s in saved_rows}
+    saved_map: Dict[str, str] = {}
+    if saved_only and not optional_user:
+        raise HTTPException(status_code=401, detail="Sign in required to filter saved jobs")
+
+    if optional_user:
+        saved_rows = (
+            await db.execute(select(SavedJobModel).where(SavedJobModel.user_id == optional_user.id))
+        ).scalars().all()
+        saved_map = {s.job_id: s.status for s in saved_rows}
 
     stmt = select(JobModel)
 
@@ -189,12 +202,20 @@ async def list_persisted_jobs(
 
 
 @router.post("/{job_id}/save", response_model=dict)
-async def save_or_update_job(job_id: str, payload: SavedJobPayload, db: AsyncSession = Depends(get_db)):
+async def save_or_update_job(
+    job_id: str,
+    payload: SavedJobPayload,
+    current_user: UserModel = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
     job_row = (await db.execute(select(JobModel).where(JobModel.id == job_id))).scalars().first()
     if not job_row:
         raise HTTPException(status_code=404, detail="Job not found in persistent database")
 
-    stmt = select(SavedJobModel).where(SavedJobModel.job_id == job_id)
+    stmt = select(SavedJobModel).where(
+        SavedJobModel.job_id == job_id,
+        SavedJobModel.user_id == current_user.id,
+    )
     saved = (await db.execute(stmt)).scalars().first()
     if saved:
         saved.status = payload.status
@@ -203,6 +224,7 @@ async def save_or_update_job(job_id: str, payload: SavedJobPayload, db: AsyncSes
     else:
         saved = SavedJobModel(
             id=str(uuid.uuid4()),
+            user_id=current_user.id,
             job_id=job_id,
             status=payload.status,
             notes=payload.notes,
@@ -213,8 +235,15 @@ async def save_or_update_job(job_id: str, payload: SavedJobPayload, db: AsyncSes
 
 
 @router.delete("/{job_id}/save", response_model=dict)
-async def unsave_job(job_id: str, db: AsyncSession = Depends(get_db)):
-    stmt = select(SavedJobModel).where(SavedJobModel.job_id == job_id)
+async def unsave_job(
+    job_id: str,
+    current_user: UserModel = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    stmt = select(SavedJobModel).where(
+        SavedJobModel.job_id == job_id,
+        SavedJobModel.user_id == current_user.id,
+    )
     saved = (await db.execute(stmt)).scalars().first()
     if not saved:
         return {"removed": False, "job_id": job_id}
