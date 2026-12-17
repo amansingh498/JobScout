@@ -1,6 +1,7 @@
 from datetime import datetime
-from sqlalchemy import Column, String, Integer, Float, DateTime, Text, JSON
+from sqlalchemy import Column, String, Integer, Float, Boolean, DateTime, Text, JSON
 from backend.database.database import Base
+
 
 class SearchRequestModel(Base):
     __tablename__ = "search_requests"
@@ -11,8 +12,73 @@ class SearchRequestModel(Base):
     created_at = Column(DateTime, default=datetime.utcnow)
     jobs = Column(JSON, default=list)
     error = Column(Text, nullable=True)
-    current_step = Column(String(128), nullable=True)
+    current_step = Column(String(256), nullable=True)
     step_index = Column(Integer, default=0)
+    sector = Column(String(64), nullable=True)
+    portals_queried = Column(JSON, default=list)
+    new_jobs_count = Column(Integer, default=0)
+    total_jobs_count = Column(Integer, default=0)
+
+
+class JobPortalModel(Base):
+    __tablename__ = "job_portals"
+
+    portal_id = Column(String(64), primary_key=True, index=True)
+    name = Column(String(128), nullable=False)
+    category = Column(String(32), nullable=False)  # public_api | rss_feed | ats_board | web_search
+    base_url = Column(String(512), default="")
+    description = Column(Text, default="")
+    sectors_supported = Column(JSON, default=list)
+    enabled = Column(Boolean, default=True)
+    last_synced_at = Column(DateTime, nullable=True)
+    total_jobs_fetched = Column(Integer, default=0)
+    last_status = Column(String(32), default="ready")
+    last_error = Column(Text, nullable=True)
+
+
+class JobModel(Base):
+    __tablename__ = "jobs"
+
+    id = Column(String(64), primary_key=True, index=True)
+    dedup_key = Column(String(64), unique=True, index=True, nullable=False)
+    portal_id = Column(String(64), index=True, default="direct")
+    portal_name = Column(String(128), default="Career Portal")
+    sector = Column(String(64), index=True, default="Software & IT")
+    title = Column(String(256), index=True, nullable=False)
+    company = Column(String(128), index=True, nullable=False)
+    description = Column(Text, default="")
+    location = Column(String(128), nullable=True)
+    work_mode = Column(String(32), nullable=True)
+    employment_type = Column(String(64), nullable=True)
+    salary_min = Column(Integer, nullable=True)
+    salary_max = Column(Integer, nullable=True)
+    stipend_min = Column(Integer, nullable=True)
+    stipend_max = Column(Integer, nullable=True)
+    currency = Column(String(16), default="INR")
+    skills = Column(JSON, default=list)
+    source_url = Column(String(1024), default="")
+    missing_fields = Column(JSON, default=list)
+    research_results = Column(JSON, default=list)
+    confidence_score = Column(Float, nullable=True)
+    ghost_audit = Column(JSON, nullable=True)
+    interview_blueprint = Column(JSON, nullable=True)
+    posted_at = Column(DateTime, nullable=True)
+    first_seen_at = Column(DateTime, default=datetime.utcnow)
+    last_seen_at = Column(DateTime, default=datetime.utcnow)
+    seen_count = Column(Integer, default=1)
+    is_active = Column(Boolean, default=True)
+
+
+class SavedJobModel(Base):
+    __tablename__ = "saved_jobs"
+
+    id = Column(String(64), primary_key=True, index=True)
+    job_id = Column(String(64), unique=True, index=True, nullable=False)
+    status = Column(String(32), default="saved")  # saved | applied | interviewing | offer | rejected
+    notes = Column(Text, default="")
+    created_at = Column(DateTime, default=datetime.utcnow)
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+
 
 class ResearchCacheModel(Base):
     __tablename__ = "research_cache"
@@ -21,5 +87,15 @@ class ResearchCacheModel(Base):
     company = Column(String(128))
     role = Column(String(128))
     field = Column(String(64))
-    evidence = Column(JSON)  # List of ResearchEvidence dicts
+    evidence = Column(JSON)  # ResearchEvidence dict
+    created_at = Column(DateTime, default=datetime.utcnow)
+
+
+class CompanyIntelModel(Base):
+    __tablename__ = "company_intel"
+
+    cache_key = Column(String(256), primary_key=True, index=True)
+    company = Column(String(128))
+    sector = Column(String(64))
+    interview_blueprint = Column(JSON)
     created_at = Column(DateTime, default=datetime.utcnow)
