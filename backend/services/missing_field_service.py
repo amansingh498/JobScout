@@ -3,27 +3,30 @@ from backend.schemas.job import Job
 
 CRITICAL_FIELDS = ["stipend", "salary", "location", "work_mode"]
 
+
 class MissingFieldService:
     @staticmethod
     def detect_missing_fields(job: Job) -> List[str]:
         missing = []
-        
-        # Check stipend and salary
-        is_internship = (job.employment_type or "").lower() == "internship"
-        
+
+        emp_lower = (job.employment_type or "").lower()
+        title_lower = (job.title or "").lower()
+        is_internship = emp_lower == "internship" or "intern" in title_lower
+
+        has_stipend = job.stipend_min is not None or job.stipend_max is not None
+        has_salary = job.salary_min is not None or job.salary_max is not None
+
         if is_internship:
-            if job.stipend_min is None and job.stipend_max is None:
+            if not has_stipend and not has_salary:
                 missing.append("stipend")
         else:
-            if job.salary_min is None and job.salary_max is None:
+            if not has_salary and not has_stipend:
                 missing.append("salary")
 
-        # Check location
-        if not job.location or job.location.strip().lower() in ["unknown", "not specified"]:
+        if not job.location or job.location.strip().lower() in ["unknown", "not specified", ""]:
             missing.append("location")
 
-        # Check work mode
-        if not job.work_mode or job.work_mode.strip().lower() in ["unknown", "not specified"]:
+        if not job.work_mode or job.work_mode.strip().lower() in ["unknown", "not specified", ""]:
             missing.append("work_mode")
 
         job.missing_fields = missing

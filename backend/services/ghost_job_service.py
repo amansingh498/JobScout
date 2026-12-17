@@ -1,121 +1,156 @@
-import random
-import hashlib
+from datetime import datetime, timezone
 from typing import Dict, Any, List
 from backend.schemas.job import Job, GhostJobAudit
 
+
 class GhostJobAuditorService:
     """
-    Evaluates real signals to identify Phantom / Ghost postings:
-    1. Recruiter Activity & Headcount Growth
-    2. Listing Age & Continuous Repost Patterns
-    3. Official Career Portal vs Aggregator Mirror Consistency
-    4. Transparency of Compensation & Specific Tech Stack
+    Evaluates real signals from persistent DB tracking and portal metadata
+    to identify Phantom / Ghost / Evergreen postings:
+    1. Official Career Portal / ATS Authenticity vs Aggregator
+    2. Real Listing Age from posted_at / first_seen_at
+    3. Compensation Transparency
+    4. Persistent Re-appearance Count (seen_count over time)
+    5. Job Description & Skill Specificity
     """
 
     @staticmethod
     def audit_job(job: Job) -> GhostJobAudit:
-        # Deterministic seed from company + title for consistent demo behavior
-        seed = int(hashlib.md5(f"{job.company}:{job.title}".encode('utf-8')).hexdigest()[:8], 16)
-        rng = random.Random(seed)
-
-        score = 95
+        score = 88
         signals: List[Dict[str, Any]] = []
+        url_l = (job.source_url or "").lower()
 
-        # Signal 1: Official Portal Presence
-        if "careers." in job.source_url.lower() or "amazon.jobs" in job.source_url.lower() or ".com/company" in job.source_url.lower():
-            score += 5
+        # 1. Portal & Official ATS Domain Verification
+        if job.portal_id in ("greenhouse", "lever") or any(
+            k in url_l for k in ["boards.greenhouse.io", "jobs.lever.co", "careers.", "amazon.jobs", ".com/company", "/careers"]
+        ):
+            score += 8
             signals.append({
                 "type": "positive",
-                "label": "Official Career Domain Verified",
-                "detail": f"Directly linked to {job.company}'s primary ATS / domain."
+                "label": "Direct ATS / Official Career Portal",
+                "detail": f"Sourced directly from verified ATS or official {job.company} career portal ({job.portal_name}).",
             })
-        else:
+        elif job.portal_id in ("remotive", "jobicy", "arbeitnow", "themuse", "himalayas", "weworkremotely", "remoteok"):
+            score += 3
+            signals.append({
+                "type": "positive",
+                "label": f"Curated Job Portal ({job.portal_name})",
+                "detail": f"Published via moderated job portal feed with structured employer metadata.",
+            })
+        elif job.portal_id == "offline_fallback":
             score -= 10
             signals.append({
                 "type": "warning",
-                "label": "Aggregator Mirror",
-                "detail": "Listing mirrored across secondary job boards; may have delay in closure."
+                "label": "Offline Catalog Fallback",
+                "detail": "Live portals were unreachable; verify active status via the source link.",
+            })
+        else:
+            score -= 4
+            signals.append({
+                "type": "neutral",
+                "label": "Web Aggregator Discovery",
+                "detail": f"Discovered via {job.portal_name}; verify direct requisition status before applying.",
             })
 
-        # Signal 2: Compensation Transparency
-        if job.stipend_min or job.salary_min:
+        # 2. Real Listing Age (posted_at or first_seen_at)
+        now = datetime.utcnow()
+        ref_date = job.posted_at or job.first_seen_at
+        if ref_date:
+            if ref_date.tzinfo is not None:
+                ref_date = ref_date.astimezone(timezone.utc).replace(tzinfo=None)
+            days_active = max(1, (now - ref_date).days)
+        else:
+            days_active = 1
+
+        if days_active <= 14:
             score += 5
+            signals.append({
+                "type": "positive",
+                "label": f"Fresh Listing ({days_active}d old)",
+                "detail": "Posted or discovered within the last 14 days when recruiter review velocity is highest.",
+            })
+        elif days_active <= 35:
+            signals.append({
+                "type": "neutral",
+                "label": f"Mid-Cycle Listing ({days_active}d old)",
+                "detail": "Active within standard 2–5 week hiring window.",
+            })
+        else:
+            score -= 20
+            signals.append({
+                "type": "risk",
+                "label": f"Extended Duration ({days_active} days active)",
+                "detail": "Open for >35 days. High likelihood of evergreen talent pooling or slow hiring loop.",
+            })
+
+        # 3. Compensation Transparency
+        if job.stipend_min or job.salary_min:
+            score += 4
             signals.append({
                 "type": "positive",
                 "label": "Compensation Disclosed",
-                "detail": "Explicit compensation ranges correlate with 3.2x higher interview conversion."
+                "detail": "Explicit salary/stipend range present, correlating with funded headcount approval.",
             })
         else:
-            score -= 8
+            score -= 6
             signals.append({
                 "type": "neutral",
-                "label": "Compensation Omitted in JD",
-                "detail": "Discovered via external research agent; verify during recruiter screen."
+                "label": "Compensation Undisclosed in JD",
+                "detail": "Pay omitted from initial listing; check Research Evidence or confirm during recruiter screen.",
             })
 
-        # Signal 3: Estimated Listing Age & Reposting Rhythm
-        # Deterministic age based on company/role
-        days_active = (seed % 42) + 3  # 3 to 45 days
-        
-        if days_active > 35:
-            score -= 18
-            signals.append({
-                "type": "risk",
-                "label": f"Extended Active Duration ({days_active} days)",
-                "detail": "Open for >35 days. Potential evergreen pipeline or slow recruitment cycle."
-            })
-        elif days_active < 14:
-            score += 5
-            signals.append({
-                "type": "positive",
-                "label": f"Fresh Posting ({days_active} days ago)",
-                "detail": "Active hiring wave. Recruiter inbox reviews peak within first 14 days."
-            })
-        else:
-            signals.append({
-                "type": "neutral",
-                "label": f"Mid-Cycle Listing ({days_active} days ago)",
-                "detail": "Standard review cadence in progress."
-            })
-
-        # Signal 4: Recruiter Pulse
-        recruiter_active = (seed % 10) > 2
-        if recruiter_active:
-            signals.append({
-                "type": "positive",
-                "label": "Active Recruiter Activity",
-                "detail": f"Recent headcount additions verified in {job.company} engineering department."
-            })
-        else:
+        # 4. Persistent DB Evergreen Detection
+        if job.seen_count >= 4 and days_active > 25:
             score -= 12
             signals.append({
                 "type": "risk",
-                "label": "Passive Listing Signal",
-                "detail": "Low recent recruiter activity detected for this specific job requisition."
+                "label": f"Repeatedly Observed ({job.seen_count} searches)",
+                "detail": "Requisition has remained open across multiple discovery cycles over 25+ days.",
+            })
+        elif job.is_new:
+            signals.append({
+                "type": "positive",
+                "label": "Newly Discovered in DB",
+                "detail": "First appearance in your persistent JobScout catalog.",
             })
 
-        score = max(35, min(99, score))
+        # 5. JD Specificity
+        if len(job.description or "") >= 100 and len(job.skills or []) >= 2:
+            score += 3
+            signals.append({
+                "type": "positive",
+                "label": "Detailed Role Specification",
+                "detail": f"Includes concrete responsibilities and {len(job.skills)} identifiable skills.",
+            })
+        elif len(job.description or "") < 40:
+            score -= 8
+            signals.append({
+                "type": "warning",
+                "label": "Sparse Job Description",
+                "detail": "Minimal JD snippet available; inspect the original posting link for full requirements.",
+            })
+
+        score = max(25, min(99, score))
 
         if score >= 85:
             verdict = "Active & High Intent"
-            recommendation = "High response rate expected. Prioritize immediate direct application."
+            recommendation = "High legitimacy signals. Prioritize a direct application + tailored outreach."
         elif score >= 70:
             verdict = "Standard Active Posting"
-            recommendation = "Safe to apply. Supplement with a warm message to an engineering recruiter."
+            recommendation = "Safe to apply. Follow up with a concise message to the hiring team."
         elif score >= 50:
             verdict = "Evergreen / Slower Review"
-            recommendation = "Listing may be an ongoing talent pool. Apply and seek internal referral."
+            recommendation = "May be an ongoing pipeline or older listing. Seek a warm referral alongside applying."
         else:
             verdict = "High Ghost Risk"
-            recommendation = "Likely passive or stale posting. Do not prioritize over fresher opportunities."
+            recommendation = "Stale or low-specificity posting. Prioritize fresher listings first."
 
         audit = GhostJobAudit(
             legitimacy_score=score,
             verdict=verdict,
             days_active=days_active,
             signals=signals,
-            recommendation=recommendation
+            recommendation=recommendation,
         )
-
         job.ghost_audit = audit
         return audit
