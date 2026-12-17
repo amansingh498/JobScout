@@ -17,24 +17,26 @@ from dotenv import load_dotenv
 load_dotenv()
 
 from backend.database.database import init_db
+from backend.services.portal_registry import ensure_portals_seeded
 from backend.api.search import router as search_router
 from backend.api.resume import router as resume_router
+from backend.api.jobs import router as jobs_router
+
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    # Startup: Initialize Database
     await init_db()
+    await ensure_portals_seeded()
     yield
-    # Shutdown
+
 
 app = FastAPI(
     title="JobScout Autonomous Research Agent API",
-    description="Backend API for discovering, extracting, researching missing info, scoring and ranking jobs.",
-    version="1.0.0",
-    lifespan=lifespan
+    description="Multi-portal autonomous job discovery, research, persistent storage, and sector-wise ranking API.",
+    version="2.0.0",
+    lifespan=lifespan,
 )
 
-# Enable CORS for all environments (Vercel, Render, Localhost, Preview domains)
 app.add_middleware(
     CORSMiddleware,
     allow_origin_regex=".*",
@@ -43,11 +45,14 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-# Include routers under /api and also root aliases to handle all client URL configs
+# Include routers under /api and root aliases
 app.include_router(search_router, prefix="/api")
 app.include_router(search_router)
 app.include_router(resume_router, prefix="/api")
 app.include_router(resume_router)
+app.include_router(jobs_router, prefix="/api")
+app.include_router(jobs_router)
+
 
 @app.get("/")
 async def root():
@@ -57,17 +62,23 @@ async def root():
         "health": "/api/health",
         "endpoints": {
             "create_search": "POST /api/search",
-            "get_search": "GET /api/search/{search_id}"
-        }
+            "search_history": "GET /api/search",
+            "get_search": "GET /api/search/{search_id}",
+            "persisted_jobs": "GET /api/jobs",
+            "portals": "GET /api/jobs/portals",
+            "sectors": "GET /api/jobs/sectors",
+        },
     }
+
 
 @app.get("/api/health")
 async def health_check():
     return {
         "status": "ok",
         "service": "JobScout Backend",
-        "version": "1.0.0"
+        "version": "2.0.0",
     }
+
 
 if __name__ == "__main__":
     import uvicorn
