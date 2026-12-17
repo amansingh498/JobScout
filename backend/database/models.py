@@ -99,3 +99,56 @@ class CompanyIntelModel(Base):
     sector = Column(String(64))
     interview_blueprint = Column(JSON)
     created_at = Column(DateTime, default=datetime.utcnow)
+
+
+class AlertRuleModel(Base):
+    __tablename__ = "alert_rules"
+
+    id = Column(String(64), primary_key=True, index=True)
+    name = Column(String(128), nullable=False)
+    sector = Column(String(64), default="All Sectors")
+    target_roles = Column(JSON, default=list)
+    skills = Column(JSON, default=list)
+    preferred_locations = Column(JSON, default=list)
+    employment_type = Column(String(32), default="Any")
+    remote_allowed = Column(Boolean, default=True)
+    min_match_score = Column(Float, default=65.0)
+    sync_interval_minutes = Column(Integer, default=60)
+    enabled = Column(Boolean, default=True)
+    last_run_at = Column(DateTime, nullable=True)
+    created_at = Column(DateTime, default=datetime.utcnow)
+
+
+class JobAlertModel(Base):
+    __tablename__ = "job_alerts"
+
+    id = Column(String(64), primary_key=True, index=True)
+    rule_id = Column(String(64), index=True, nullable=False)
+    rule_name = Column(String(128), nullable=False)
+    job_id = Column(String(64), index=True, nullable=False)
+    dedup_key = Column(String(64), index=True, nullable=False)
+    title = Column(String(256), nullable=False)
+    company = Column(String(128), nullable=False)
+    portal_name = Column(String(128), default="Career Portal")
+    sector = Column(String(64), default="Software & IT")
+    location = Column(String(128), nullable=True)
+    work_mode = Column(String(32), nullable=True)
+    match_score = Column(Float, default=0.0)
+    source_url = Column(String(1024), default="")
+    is_read = Column(Boolean, default=False, index=True)
+    created_at = Column(DateTime, default=datetime.utcnow)
+
+
+class SyncLogModel(Base):
+    __tablename__ = "sync_logs"
+
+    id = Column(String(64), primary_key=True, index=True)
+    trigger_type = Column(String(32), default="scheduled")  # scheduled | manual
+    status = Column(String(32), default="running")  # running | completed | failed
+    portals_synced = Column(Integer, default=0)
+    jobs_fetched = Column(Integer, default=0)
+    new_jobs_persisted = Column(Integer, default=0)
+    alerts_generated = Column(Integer, default=0)
+    error = Column(Text, nullable=True)
+    started_at = Column(DateTime, default=datetime.utcnow)
+    finished_at = Column(DateTime, nullable=True)

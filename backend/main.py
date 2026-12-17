@@ -18,22 +18,26 @@ load_dotenv()
 
 from backend.database.database import init_db
 from backend.services.portal_registry import ensure_portals_seeded
+from backend.services.sync_scheduler import sync_scheduler
 from backend.api.search import router as search_router
 from backend.api.resume import router as resume_router
 from backend.api.jobs import router as jobs_router
+from backend.api.alerts import router as alerts_router
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     await init_db()
     await ensure_portals_seeded()
+    sync_scheduler.start()
     yield
+    await sync_scheduler.stop()
 
 
 app = FastAPI(
     title="JobScout Autonomous Research Agent API",
-    description="Multi-portal autonomous job discovery, research, persistent storage, and sector-wise ranking API.",
-    version="2.0.0",
+    description="Multi-portal autonomous job discovery, background sync alerts, persistent storage, and sector-wise ranking API.",
+    version="2.1.0",
     lifespan=lifespan,
 )
 
@@ -52,6 +56,8 @@ app.include_router(resume_router, prefix="/api")
 app.include_router(resume_router)
 app.include_router(jobs_router, prefix="/api")
 app.include_router(jobs_router)
+app.include_router(alerts_router, prefix="/api")
+app.include_router(alerts_router)
 
 
 @app.get("/")
@@ -67,6 +73,9 @@ async def root():
             "persisted_jobs": "GET /api/jobs",
             "portals": "GET /api/jobs/portals",
             "sectors": "GET /api/jobs/sectors",
+            "alerts": "GET /api/alerts",
+            "alert_rules": "GET /api/alerts/rules",
+            "trigger_sync": "POST /api/alerts/sync",
         },
     }
 
@@ -76,7 +85,8 @@ async def health_check():
     return {
         "status": "ok",
         "service": "JobScout Backend",
-        "version": "2.0.0",
+        "version": "2.1.0",
+        "is_syncing": sync_scheduler.is_syncing,
     }
 
 
