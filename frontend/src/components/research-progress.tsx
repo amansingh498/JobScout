@@ -1,7 +1,7 @@
 'use client';
 
 import React from 'react';
-import { CheckCircle2, Clock, Loader2, Sparkles, ShieldCheck, Cpu } from 'lucide-react';
+import { CheckCircle2, Clock, Loader2 } from 'lucide-react';
 
 interface ResearchProgressProps {
   currentStep: string;
@@ -11,13 +11,13 @@ interface ResearchProgressProps {
 }
 
 const PIPELINE_STEPS = [
-  { title: 'Understanding preferences & keywords', detail: 'Parsing target roles, skills, and compensation parameters' },
-  { title: 'Discovering targeted job listings', detail: 'Multi-source portal crawling & MD5 deduplication' },
-  { title: 'Extracting structured fields from JDs', detail: 'Extracting clean structured data (stipends, locations, work modes)' },
-  { title: 'Detecting missing critical info', detail: 'Flagging omitted compensation and remote work policies' },
-  { title: 'Autonomously researching web evidence', detail: 'Deep verification from career portals & employee reports (0.20 – 1.00 confidence)' },
-  { title: 'Auditing Ghost Job risk & synthesizing blueprint', detail: 'Evaluating ATS authenticity, recruiter momentum & interview questions' },
-  { title: '100-point deterministic scoring & ranking', detail: 'Multi-factor sort (Match score → Evidence confidence → Pay)' }
+  { title: 'Loading persistent DB & 10 portal connectors', detail: 'Syncing portal registry and checking previously seen listings' },
+  { title: 'Querying live job portals & ATS boards', detail: 'Searching Remotive, Jobicy, Arbeitnow, Working Nomads, RemoteOK, Himalayas, WWR, Greenhouse, Ashby, Lever & Web' },
+  { title: 'Extracting structured data & deduplicating', detail: 'Normalizing sectors, salaries, skills & preserving DB history' },
+  { title: 'Flagging missing critical fields', detail: 'Detecting omitted compensation, location & remote policies' },
+  { title: 'Researching DB-cached & live web evidence', detail: 'Verifying missing fields from official pages & reports (0.20 – 1.00 confidence)' },
+  { title: 'Scoring, auditing Ghost risk & building Action Center', detail: 'Real-age ghost audit & tailored interview/pitch generation' },
+  { title: 'Persisting to DB & ranking opportunities', detail: 'Saving discovered jobs to SQLite/Postgres and multi-factor ranking' },
 ];
 
 export function ResearchProgress({ currentStep, stepIndex, totalSteps, status }: ResearchProgressProps) {
@@ -25,22 +25,20 @@ export function ResearchProgress({ currentStep, stepIndex, totalSteps, status }:
 
   return (
     <div className="glass-card rounded-3xl p-6 sm:p-10 space-y-8 max-w-2xl mx-auto shadow-2xl border border-slate-800/80 relative overflow-hidden">
-      {/* Background ambient glow */}
       <div className="absolute top-0 right-0 w-64 h-64 bg-blue-600/10 rounded-full blur-3xl pointer-events-none" />
       <div className="absolute bottom-0 left-0 w-64 h-64 bg-purple-600/10 rounded-full blur-3xl pointer-events-none" />
 
       <div className="text-center space-y-3 relative z-10">
         <div className="inline-flex items-center gap-2 px-3.5 py-1 rounded-full bg-blue-500/10 text-blue-400 text-xs font-bold uppercase tracking-wider border border-blue-500/20">
           <Loader2 className="w-3.5 h-3.5 animate-spin" />
-          Autonomous Pipeline Active
+          Multi-Portal Pipeline Active
         </div>
         <h2 className="text-2xl sm:text-3xl font-black text-white tracking-tight">Agent in Progress</h2>
         <p className="text-xs sm:text-sm text-slate-400 max-w-md mx-auto leading-relaxed">
-          Autonomously discovering listings, verifying missing pay from web evidence, and auditing ghost posting legitimacy.
+          Querying 10 portals concurrently, checking persistent DB cache, verifying pay evidence, and auditing posting legitimacy.
         </p>
       </div>
 
-      {/* Progress Bar */}
       <div className="space-y-2.5 relative z-10">
         <div className="flex justify-between text-xs text-slate-300 font-semibold">
           <span className="truncate max-w-[280px] sm:max-w-md text-blue-400">{currentStep || 'Processing...'}</span>
@@ -54,13 +52,11 @@ export function ResearchProgress({ currentStep, stepIndex, totalSteps, status }:
         </div>
       </div>
 
-      {/* Step items */}
       <div className="space-y-3 relative z-10">
         {PIPELINE_STEPS.map((step, idx) => {
           const stepNum = idx + 1;
           const isDone = stepIndex > stepNum || status === 'completed';
           const isCurrent = stepIndex === stepNum && status === 'processing';
-          const isPending = stepIndex < stepNum && status !== 'completed';
 
           return (
             <div

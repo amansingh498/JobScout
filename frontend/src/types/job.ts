@@ -1,5 +1,8 @@
 export interface UserPreferences {
   target_roles: string[];
+  sector: string;
+  portals?: string[];
+  exclude_seen?: boolean;
   min_salary?: number | null;
   min_stipend?: number | null;
   preferred_locations: string[];
@@ -69,6 +72,9 @@ export interface Job {
   title: string;
   company: string;
   description: string;
+  portal_id?: string;
+  portal_name?: string;
+  sector?: string;
   location?: string | null;
   work_mode?: string | null;
   employment_type?: string | null;
@@ -76,6 +82,7 @@ export interface Job {
   salary_max?: number | null;
   stipend_min?: number | null;
   stipend_max?: number | null;
+  currency?: string;
   skills: string[];
   source_url: string;
   dedup_key: string;
@@ -96,6 +103,21 @@ export interface Job {
   resume_match_score?: number | null;
   matched_skills?: string[];
   missing_skills_gap?: string[];
+  posted_at?: string | null;
+  first_seen_at?: string | null;
+  last_seen_at?: string | null;
+  seen_count?: number;
+  is_new?: boolean;
+  saved_status?: string | null;
+}
+
+export interface PortalQueryStatus {
+  portal_id: string;
+  portal_name: string;
+  category: string;
+  jobs_found: number;
+  status: string;
+  error?: string | null;
 }
 
 export interface SearchRequest {
@@ -108,4 +130,48 @@ export interface SearchRequest {
   current_step?: string | null;
   total_steps: number;
   step_index: number;
+  sector?: string;
+  portals_queried?: PortalQueryStatus[];
+  new_jobs_count?: number;
+  total_jobs_count?: number;
+}
+
+export interface PortalInfo {
+  portal_id: string;
+  name: string;
+  category: string;
+  base_url: string;
+  description: string;
+  sectors_supported: string[];
+  enabled: boolean;
+  last_synced_at?: string | null;
+  total_jobs_fetched: number;
+  last_status: string;
+  last_error?: string | null;
+}
+
+export interface SectorInfo {
+  name: string;
+  description: string;
+  keywords: string[];
+  job_count: number;
+}
+
+export interface SearchHistoryItem {
+  search_id: string;
+  status: string;
+  sector: string;
+  target_roles: string[];
+  preferred_locations: string[];
+  employment_type: string;
+  total_jobs_count: number;
+  new_jobs_count: number;
+  created_at: string;
+}
+
+export interface PersistedJobsResponse {
+  total: number;
+  jobs: Job[];
+  sector_counts: Record<string, number>;
+  portal_counts: Record<string, number>;
 }

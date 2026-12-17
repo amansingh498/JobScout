@@ -1,11 +1,18 @@
-import { UserPreferences, SearchRequest, ResumeParseResult } from '@/types/job';
+import {
+  UserPreferences,
+  SearchRequest,
+  ResumeParseResult,
+  PortalInfo,
+  SectorInfo,
+  SearchHistoryItem,
+  PersistedJobsResponse,
+} from '@/types/job';
 
 export function getApiBase(): string {
-  let envUrl = process.env.NEXT_PUBLIC_API_URL;
+  const envUrl = process.env.NEXT_PUBLIC_API_URL;
   if (typeof window !== 'undefined') {
     if (envUrl && envUrl.trim()) {
       let url = envUrl.trim().replace(/\/+$/, '');
-      // Strip accidental /search or /resume/parse or /api duplicates if user pasted the full endpoint
       url = url.replace(/\/search$/, '').replace(/\/resume\/parse$/, '').replace(/\/+$/, '');
       if (!url.endsWith('/api')) url = `${url}/api`;
       return url;
@@ -14,7 +21,7 @@ export function getApiBase(): string {
       return '/backend-api/api';
     }
   }
-  
+
   if (envUrl && envUrl.trim()) {
     let url = envUrl.trim().replace(/\/+$/, '');
     url = url.replace(/\/search$/, '').replace(/\/resume\/parse$/, '').replace(/\/+$/, '');
@@ -35,7 +42,6 @@ async function fetchWithFallback(endpoint: string, options: RequestInit): Promis
       return res;
     }
 
-    // If primary returned 404 or other error, try fallback via proxy or root
     if (typeof window !== 'undefined' && !primaryUrl.startsWith('/backend-api')) {
       const fallbackUrl = `/backend-api/api${endpoint}`;
       try {
@@ -44,7 +50,7 @@ async function fetchWithFallback(endpoint: string, options: RequestInit): Promis
           return fallbackRes;
         }
       } catch (fallbackErr) {
-        console.warn(`Fallback proxy failed:`, fallbackErr);
+        console.warn('Fallback proxy failed:', fallbackErr);
       }
     }
 
@@ -52,15 +58,13 @@ async function fetchWithFallback(endpoint: string, options: RequestInit): Promis
   } catch (primaryErr: any) {
     console.warn(`Primary fetch to ${primaryUrl} failed:`, primaryErr);
 
-    // If on client, attempt proxy fallback
     if (typeof window !== 'undefined' && !primaryUrl.startsWith('/backend-api')) {
       const fallbackUrl = `/backend-api/api${endpoint}`;
       try {
-        console.log(`Attempting fallback via proxy: ${fallbackUrl}`);
         const fallbackRes = await fetch(fallbackUrl, options);
         return fallbackRes;
       } catch (fallbackErr) {
-        console.warn(`Fallback proxy also failed:`, fallbackErr);
+        console.warn('Fallback proxy also failed:', fallbackErr);
       }
     }
 
@@ -85,9 +89,8 @@ export async function uploadAndParseResume(file: File): Promise<ResumeParseResul
     }
     return await res.json();
   } catch (error: any) {
-    console.error('Resume upload error:', error);
     if (error.message?.includes('Failed to fetch') || error.name === 'TypeError') {
-      throw new Error(`Cannot connect to backend (${getApiBase()}). If using Render free tier, it may be waking up from sleep (~30s). Please check your NEXT_PUBLIC_API_URL in Vercel settings and redeploy.`);
+      throw new Error(`Cannot connect to backend (${getApiBase()}). Ensure the FastAPI server is running.`);
     }
     throw error;
   }
@@ -108,9 +111,8 @@ export async function createSearch(preferences: UserPreferences): Promise<{ sear
     }
     return await res.json();
   } catch (error: any) {
-    console.error('Create search error:', error);
     if (error.message?.includes('Failed to fetch') || error.name === 'TypeError') {
-      throw new Error(`Cannot connect to backend (${getApiBase()}). If using Render free tier, it may be waking up from sleep. Please wait a moment and try again.`);
+      throw new Error(`Cannot connect to backend (${getApiBase()}). Ensure the FastAPI server is running.`);
     }
     throw error;
   }
@@ -124,6 +126,80 @@ export async function getSearchStatus(searchId: string): Promise<SearchRequest> 
     throw new Error('Search request not found');
   }
   return res.json();
+}
+
+export async function getSearchHistory(): Promise<SearchHistoryItem[]> {
+  const res = await fetchWithFallback('/search', { cache: 'no-store' });
+  if (!res.ok) throw new Error('Failed to load search history');
+  return res.json();
+}
+
+export async function deleteSearchHistory(searchId: string): Promise<void> {
+  const res = await fetchWithFallback(`/search/${searchId}`, { method: 'DELETE' });
+  if (!res.ok) throw new Error('Failed to delete search');
+}
+
+export async function getPortals(): Promise<PortalInfo[]> {
+  const res = await fetchWithFallback('/jobs/portals', { cache: 'no-store' });
+  if (!res.ok) throw new Error('Failed to load portals');
+  return res.json();
+}
+
+export async function togglePortal(portalId: string, enabled: boolean): Promise<PortalInfo> {
+  const res = await fetchWithFallback(`/jobs/portals/${portalId}`, {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ enabled }),
+  });
+  if (!res.ok) throw new Error('Failed to update portal');
+  return res.json();
+}
+
+export async function getSectors(): Promise<SectorInfo[]> {
+  const res = await fetchWithFallback('/jobs/sectors', { cache: 'no-store' });
+  if (!res.ok) throw new Error('Failed to load sectors');
+  return res.json();
+}
+
+export async function getPersistedJobs(params?: {
+  sector?: string;
+  portal_id?: string;
+  work_mode?: string;
+  employment_type?: string;
+  saved_only?: boolean;
+  q?: string;
+  limit?: number;
+  offset?: number;
+}): Promise<PersistedJobsResponse> {
+  const sp = new URLSearchParams();
+  if (params?.sector) sp.set('sector', params.sector);
+  if (params?.portal_id) sp.set('portal_id', params.portal_id);
+  if (params?.work_mode) sp.set('work_mode', params.work_mode);
+  if (params?.employment_type) sp.set('employment_type', params.employment_type);
+  if (params?.saved_only) sp.set('saved_only', 'true');
+  if (params?.q) sp.set('q', params.q);
+  if (params?.limit) sp.set('limit', String(params.limit));
+  if (params?.offset) sp.set('offset', String(params.offset));
+
+  const qs = sp.toString();
+  const res = await fetchWithFallback(`/jobs${qs ? `?${qs}` : ''}`, { cache: 'no-store' });
+  if (!res.ok) throw new Error('Failed to load persisted jobs');
+  return res.json();
+}
+
+export async function saveJobStatus(jobId: string, status: string, notes = ''): Promise<{ saved: boolean; status: string }> {
+  const res = await fetchWithFallback(`/jobs/${jobId}/save`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ job_id: jobId, status, notes }),
+  });
+  if (!res.ok) throw new Error('Failed to save job status');
+  return res.json();
+}
+
+export async function unsaveJob(jobId: string): Promise<void> {
+  const res = await fetchWithFallback(`/jobs/${jobId}/save`, { method: 'DELETE' });
+  if (!res.ok) throw new Error('Failed to remove saved job');
 }
 
 export async function checkBackendHealth(): Promise<{ status: string }> {
