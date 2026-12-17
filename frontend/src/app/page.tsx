@@ -38,6 +38,14 @@ export default function HomePage() {
             <Database className="w-4 h-4 text-emerald-400" />
             Browse Persistent Job DB
           </Link>
+
+          <Link
+            href="/alerts"
+            className="px-6 py-4 rounded-2xl font-semibold text-amber-200 bg-amber-500/10 hover:bg-amber-500/20 border border-amber-500/30 hover:text-white text-sm transition-all shadow-md flex items-center gap-2"
+          >
+            <Sparkles className="w-4 h-4 text-amber-400" />
+            Watchlist Alerts
+          </Link>
         </div>
 
         <div className="pt-6 flex items-center justify-center gap-6 sm:gap-10 text-xs font-semibold text-slate-400 flex-wrap">

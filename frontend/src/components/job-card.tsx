@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Job } from '@/types/job';
 import { saveJobStatus, unsaveJob } from '@/lib/api';
 import { ScoreBreakdown } from './score-breakdown';
@@ -30,6 +30,11 @@ export function JobCard({ job, rank, onStatusChanged }: JobCardProps) {
   const [expanded, setExpanded] = useState(false);
   const [savedStatus, setSavedStatus] = useState<string | null>(job.saved_status || null);
   const [saving, setSaving] = useState(false);
+  const [saveError, setSaveError] = useState<string | null>(null);
+
+  useEffect(() => {
+    setSavedStatus(job.saved_status || null);
+  }, [job.saved_status]);
 
   const sym = CURRENCY_SYMBOLS[(job.currency || 'INR').toUpperCase()] || `${job.currency} `;
 
@@ -56,6 +61,7 @@ export function JobCard({ job, rank, onStatusChanged }: JobCardProps) {
 
   const handleToggleSave = async () => {
     setSaving(true);
+    setSaveError(null);
     try {
       if (savedStatus) {
         await unsaveJob(job.id);
@@ -66,8 +72,8 @@ export function JobCard({ job, rank, onStatusChanged }: JobCardProps) {
         setSavedStatus('saved');
         onStatusChanged?.(job.id, 'saved');
       }
-    } catch (e) {
-      console.error(e);
+    } catch (e: any) {
+      setSaveError(e?.message || 'Sign in required to save jobs');
     } finally {
       setSaving(false);
     }
@@ -75,12 +81,13 @@ export function JobCard({ job, rank, onStatusChanged }: JobCardProps) {
 
   const handleStatusSelect = async (newStatus: string) => {
     setSaving(true);
+    setSaveError(null);
     try {
       await saveJobStatus(job.id, newStatus);
       setSavedStatus(newStatus);
       onStatusChanged?.(job.id, newStatus);
-    } catch (e) {
-      console.error(e);
+    } catch (e: any) {
+      setSaveError(e?.message || 'Sign in required to update job status');
     } finally {
       setSaving(false);
     }
@@ -94,8 +101,8 @@ export function JobCard({ job, rank, onStatusChanged }: JobCardProps) {
           <div className="w-9 h-9 rounded-xl bg-blue-600/30 border border-blue-400/40 flex items-center justify-center text-blue-200 font-bold text-sm shadow-inner flex-shrink-0 mt-0.5">
             #{rank}
           </div>
-          <div className="space-y-1">
-            <h3 className="text-lg sm:text-xl font-bold text-white tracking-tight">
+          <div className="space-y-1 min-w-0">
+            <h3 className="text-lg sm:text-xl font-bold text-white tracking-tight break-words">
               {job.title}
             </h3>
             <div className="flex items-center gap-2 flex-wrap text-xs sm:text-sm font-semibold text-slate-300">
@@ -307,9 +314,15 @@ export function JobCard({ job, rank, onStatusChanged }: JobCardProps) {
         </div>
       </div>
 
+      {saveError && (
+        <div className="text-xs text-amber-200 bg-amber-500/15 border border-amber-500/30 rounded-xl px-3 py-2">
+          {saveError}
+        </div>
+      )}
+
       {/* Expanded Details */}
       {expanded && (
-        <div className="space-y-4 pt-3 border-t border-slate-700/80">
+        <div className="space-y-4 pt-3 border-t border-slate-700/80 animate-fade-in">
           {(job.interview_blueprint || job.application_pitch) && (
             <ActionCenter
               blueprint={job.interview_blueprint}

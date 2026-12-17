@@ -85,7 +85,7 @@ export function ActionCenter({ blueprint, pitch, company, role }: ActionCenterPr
 
       {/* Tab 1: Interview Blueprint */}
       {activeTab === 'interview' && blueprint && (
-        <div className="space-y-4 animate-in fade-in duration-200">
+        <div className="space-y-4 animate-fade-in">
           {/* Hiring Manager Focus Banner */}
           {blueprint.hiring_manager_focus && (
             <div className="p-4 rounded-xl bg-indigo-950/80 border border-indigo-500/40 text-indigo-100 flex items-start gap-3 shadow-sm">
@@ -147,7 +147,7 @@ export function ActionCenter({ blueprint, pitch, company, role }: ActionCenterPr
 
       {/* Tab 2: Outreach Pitch Kit */}
       {activeTab === 'pitch' && pitch && (
-        <div className="space-y-5 animate-in fade-in duration-200">
+        <div className="space-y-5 animate-fade-in">
           {/* Quick Prep Checklist */}
           {pitch.quick_prep_plan && pitch.quick_prep_plan.length > 0 && (
             <div className="p-4 rounded-xl bg-slate-900 border border-slate-700/80 space-y-2.5 shadow-sm">

@@ -3,7 +3,14 @@
 import React, { useState, useRef, useEffect } from 'react';
 import { useRouter } from 'next/navigation';
 import { UserPreferences, ResumeParseResult, PortalInfo, SectorInfo } from '@/types/job';
-import { createSearch, uploadAndParseResume, getPortals, getSectors } from '@/lib/api';
+import {
+  createSearch,
+  uploadAndParseResume,
+  getPortals,
+  getSectors,
+  getStoredToken,
+  promptAuthModal,
+} from '@/lib/api';
 import {
   Sparkles, X, DollarSign, MapPin, Briefcase, Code, Upload,
   FileText, CheckCircle2, AlertCircle, Loader2, Trash2, FileCheck,
@@ -24,6 +31,7 @@ export function PreferenceForm() {
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [isAuthenticated, setIsAuthenticated] = useState(true);
 
   // Resume state
   const [resumeFileName, setResumeFileName] = useState<string | null>(null);
@@ -55,6 +63,13 @@ export function PreferenceForm() {
   const [remoteAllowed, setRemoteAllowed] = useState(true);
 
   useEffect(() => {
+    setIsAuthenticated(Boolean(getStoredToken()));
+    const onAuth = () => {
+      setIsAuthenticated(Boolean(getStoredToken()));
+      setError((prev) => (prev?.toLowerCase().includes('sign in') || prev?.toLowerCase().includes('authentication') ? null : prev));
+    };
+    window.addEventListener('jobscout:auth-changed', onAuth);
+
     getPortals()
       .then((list) => {
         setAvailablePortals(list);
@@ -86,6 +101,8 @@ export function PreferenceForm() {
     } catch (e) {
       console.warn('Failed to load saved resume:', e);
     }
+
+    return () => window.removeEventListener('jobscout:auth-changed', onAuth);
   }, []);
 
   const handleResumeUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -213,6 +230,19 @@ export function PreferenceForm() {
 
   return (
     <form onSubmit={handleSubmit} className="glass-card rounded-2xl p-6 sm:p-8 space-y-6 shadow-2xl border border-slate-700/80">
+      {!isAuthenticated && (
+        <div className="p-4 rounded-xl bg-blue-500/15 border border-blue-400/40 text-blue-100 text-xs sm:text-sm flex items-center justify-between flex-wrap gap-3">
+          <span>Sign in (or use the 1-click Demo Account) to run searches and upload resumes.</span>
+          <button
+            type="button"
+            onClick={() => promptAuthModal()}
+            className="px-3.5 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-500 text-white text-xs font-bold cursor-pointer"
+          >
+            Sign In / Demo
+          </button>
+        </div>
+      )}
+
       {error && (
         <div className="p-4 rounded-xl bg-red-500/15 border border-red-500/30 text-red-300 text-sm flex items-center gap-2">
           <AlertCircle className="w-4 h-4 flex-shrink-0" />

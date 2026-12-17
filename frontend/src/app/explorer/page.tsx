@@ -10,6 +10,7 @@ import {
   getSearchHistory,
   deleteSearchHistory,
   getStoredToken,
+  promptAuthModal,
 } from '@/lib/api';
 import { Job, PortalInfo, SectorInfo, SearchHistoryItem } from '@/types/job';
 import { JobCard } from '@/components/job-card';
@@ -35,17 +36,26 @@ export default function ExplorerPage() {
   const [savedOnly, setSavedOnly] = useState(false);
   const [queryText, setQueryText] = useState('');
   const [loading, setLoading] = useState(true);
+  const [isSignedIn, setIsSignedIn] = useState(false);
+  const [actionError, setActionError] = useState<string | null>(null);
 
   const loadExplorerData = useCallback(async () => {
     setLoading(true);
+    setActionError(null);
     try {
       const hasToken = Boolean(getStoredToken());
+      setIsSignedIn(hasToken);
+      const effectiveSavedOnly = savedOnly && hasToken;
+      if (savedOnly && !hasToken) {
+        setSavedOnly(false);
+        setActionError('Sign in to filter by your saved and applied jobs.');
+      }
       const [jobsRes, sectorsRes, portalsRes, historyRes] = await Promise.all([
         getPersistedJobs({
           sector: selectedSector,
           portal_id: selectedPortal,
           work_mode: workMode,
-          saved_only: savedOnly,
+          saved_only: effectiveSavedOnly,
           q: queryText,
           limit: 60,
         }),
@@ -58,8 +68,8 @@ export default function ExplorerPage() {
       setSectors(sectorsRes);
       setPortals(portalsRes);
       setHistory(historyRes);
-    } catch (e) {
-      console.error('Failed to load explorer data:', e);
+    } catch (e: any) {
+      setActionError(e?.message || 'Failed to load explorer data');
     } finally {
       setLoading(false);
     }
@@ -73,20 +83,27 @@ export default function ExplorerPage() {
   }, [loadExplorerData]);
 
   const handleTogglePortal = async (portal: PortalInfo) => {
+    setActionError(null);
+    if (!getStoredToken()) {
+      setActionError('Sign in to enable or disable job portals.');
+      promptAuthModal();
+      return;
+    }
     try {
       const updated = await togglePortal(portal.portal_id, !portal.enabled);
       setPortals((prev) => prev.map((p) => (p.portal_id === updated.portal_id ? updated : p)));
-    } catch (e) {
-      console.error(e);
+    } catch (e: any) {
+      setActionError(e?.message || 'Failed to update portal');
     }
   };
 
   const handleDeleteHistory = async (searchId: string) => {
+    setActionError(null);
     try {
       await deleteSearchHistory(searchId);
       setHistory((prev) => prev.filter((h) => h.search_id !== searchId));
-    } catch (e) {
-      console.error(e);
+    } catch (e: any) {
+      setActionError(e?.message || 'Failed to delete search history');
     }
   };
 
@@ -120,6 +137,15 @@ export default function ExplorerPage() {
           </Link>
         </div>
       </div>
+
+      {actionError && (
+        <div className="p-3.5 rounded-xl bg-amber-500/15 border border-amber-500/30 text-amber-200 text-xs sm:text-sm flex items-center justify-between gap-2">
+          <span>{actionError}</span>
+          <button onClick={() => setActionError(null)} className="text-xs text-slate-300 hover:text-white cursor-pointer">
+            Dismiss
+          </button>
+        </div>
+      )}
 
       {/* Tabs */}
       <div className="flex items-center gap-2 bg-slate-900/90 p-1.5 rounded-2xl border border-slate-700 w-fit flex-wrap">
@@ -213,7 +239,14 @@ export default function ExplorerPage() {
               <input
                 type="checkbox"
                 checked={savedOnly}
-                onChange={(e) => setSavedOnly(e.target.checked)}
+                onChange={(e) => {
+                  if (e.target.checked && !getStoredToken()) {
+                    setActionError('Sign in to view your saved and applied jobs.');
+                    promptAuthModal();
+                    return;
+                  }
+                  setSavedOnly(e.target.checked);
+                }}
                 className="rounded border-slate-600 bg-slate-900 text-emerald-500 h-4 w-4"
               />
               <BookmarkCheck className="w-4 h-4" />
@@ -245,7 +278,20 @@ export default function ExplorerPage() {
       {/* TAB 2: Search History */}
       {activeTab === 'history' && (
         <div className="space-y-3">
-          {history.length === 0 ? (
+          {!isSignedIn ? (
+            <div className="glass-card rounded-2xl p-10 text-center space-y-3 border border-slate-700">
+              <History className="w-10 h-10 text-slate-500 mx-auto" />
+              <p className="text-base font-bold text-white">Sign in to view your personal search history</p>
+              <p className="text-xs text-slate-400">Search history is isolated per account.</p>
+              <button
+                type="button"
+                onClick={() => promptAuthModal()}
+                className="px-5 py-2 rounded-xl bg-blue-600 hover:bg-blue-500 text-white text-xs font-bold cursor-pointer"
+              >
+                Sign In / Demo Account
+              </button>
+            </div>
+          ) : history.length === 0 ? (
             <div className="glass-card rounded-2xl p-10 text-center text-sm text-slate-400 border border-slate-700">
               No search history recorded yet.
             </div>

@@ -46,7 +46,7 @@ export function AlertBell() {
   return (
     <Link
       href="/alerts"
-      className="relative px-3.5 py-2 rounded-xl text-xs font-semibold text-slate-200 bg-slate-900 hover:bg-slate-800 border border-slate-700/80 transition-colors flex items-center gap-1.5"
+      className="relative px-2.5 sm:px-3.5 py-2 rounded-xl text-xs font-semibold text-slate-200 bg-slate-900 hover:bg-slate-800 border border-slate-700/80 transition-colors flex items-center gap-1.5 whitespace-nowrap"
       title="Automated Sync & Job Alerts"
     >
       {isSyncing ? (
@@ -54,7 +54,7 @@ export function AlertBell() {
       ) : (
         <Bell className={`w-3.5 h-3.5 ${unreadCount > 0 ? 'text-amber-400' : 'text-slate-300'}`} />
       )}
-      <span>Alerts</span>
+      <span className="hidden sm:inline">Alerts</span>
       {unreadCount > 0 && (
         <span className="px-1.5 py-0.5 rounded-full text-[10px] font-extrabold bg-rose-500 text-white leading-none">
           {unreadCount > 99 ? '99+' : unreadCount}
